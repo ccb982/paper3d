@@ -62,11 +62,14 @@ export class WalkCycle {
     contact: { time: number; error: number; observedAt: number; stableTime: number } | null;
   } | null = null;
   private unavailable = false;
+  private lastStartStop?: WalkCycleRow['startStop'];
   private result: Readonly<WalkCycleResult> | null = null;
 
   constructor(private readonly input: WalkCycleInput, private readonly speed: number, private readonly radius: number) {}
 
   get row() { return this.current?.row; }
+  /** 本步闭合后仍按本行的参数完成双脚回中，无需先打开下一步。 */
+  get startStop() { return this.row?.startStop ?? this.lastStartStop; }
   get last() { return this.result; }
   get index() { return this.current?.index; }
   get closedCount() { return (this.last?.index ?? -1) + 1; }
@@ -129,7 +132,7 @@ export class WalkCycle {
   }
 
   /** 接重从实际落脚重新采样。起步偏载也可用相同参考把重心送到承重脚。 */
-  load(start: TurnCycleBoundary, stopping: boolean) {
+  load(start: TurnCycleBoundary, stopping: boolean, carrying = false) {
     const c = this.current;
     // 起步时向当前支撑脚接重。摆动开始后必须已确认对侧脚落地。
     if (!c || (c.target ? !c.contact || c.row.stance === start.stance : c.row.stance !== start.stance)) return null;
@@ -140,8 +143,14 @@ export class WalkCycle {
     // 错步重启时前后脚距离较大，首步还没有连续步的侧向动量。准备与第一次接重
     // 都把目标放在承重脚附近。第一步闭合后自动恢复连续步的侧向内收。
     if (c.restart && !stopping) {
-      goal.x += row.restartInset * (start.center.x - foot.footX);
-      goal.z += row.restartInset * (start.center.z - foot.footZ);
+      // 错步重启给侧向制动留出余量，避免重心在达到抬脚条件前冲过脚外缘。
+      const dx = start.center.x - foot.footX, dz = start.center.z - foot.footZ;
+      const { restartMax, carryRestartInset, carryRestartMax } = row.startStop;
+      const limit = carrying ? carryRestartMax : restartMax;
+      const inset = preparing ? Math.min(carrying ? carryRestartInset : row.restartInset,
+        limit / Math.max(1e-6, Math.hypot(dx, dz))) : row.restartInset;
+      goal.x += inset * dx;
+      goal.z += inset * dz;
     } else if (!preparing && !stopping) {
       // 把接重参考放在新脚内侧，减小每步来回横摆。交接仍检验实测支撑区。
       const { lateral, forward } = row.loadInset;
@@ -243,6 +252,7 @@ export class WalkCycle {
       endSpeed: Math.hypot(end.com.vx, end.com.vz), stopped,
       forwardTravel: (end.com.x - c.startX) * Math.cos(end.bodyYaw) - (end.com.z - c.startZ) * Math.sin(end.bodyYaw),
     });
+    this.lastStartStop = c.row.startStop;
     this.current = null;
     return this.result;
   }

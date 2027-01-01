@@ -19,8 +19,11 @@ export interface ArcSegmentTuning {
   loadInset: Readonly<{ forward: number; lateral: number }>;
   /** 两脚接触时，给新落地脚预留的最小目标载荷份额。 */
   landingShare: number;
-  /** 起步与停步的换重时长独立于连续步。 */
-  startStop: Readonly<{ loadScale: number; minStopTime: number; maxLoadTime: number }>;
+  /** 错步重启的内收上限（m）。手中负载额外预留制动行程，只作用于首步准备。 */
+  startStop: Readonly<{
+    loadScale: number; minStopTime: number; maxLoadTime: number; holdKp: number;
+    restartMax: number; carryRestartMax: number; carryRestartInset: number;
+  }>;
   /** 错步重启的准备和第一步接重，从承重脚向双脚中点内收的比例。 */
   restartInset: number;
   /** 短时摆腿的髋、膝角度跟踪和阻尼倍率。 */
@@ -43,6 +46,8 @@ export interface ArcSegmentTuning {
   /** 单次手动输入的弧段上限。 */
   maxSegments: number;
   width: number;
+  /** 转弯内侧允许的最大收窄量，避免两脚逐步靠拢。 */
+  maxNarrowing: number;
   toeOut: number;
   leadScale: number;
   leadGain: number;
@@ -51,6 +56,7 @@ export interface ArcSegmentTuning {
   swingShift: number;
   clearance: number;
   yawCorrection: number;
+  yawGains: Readonly<{ kp: number; kd: number }>;
   prepMargin: number;
   prepShare: number;
   prepSpeed: number;
@@ -90,9 +96,12 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     ds: 0.15,
     loadTime: 0.20,
     maxLoadTime: 0.32,
-    loadInset: Object.freeze({ forward: 0, lateral: 0.55 }),
+    loadInset: Object.freeze({ forward: 0, lateral: 0.41 }),
     landingShare: 0.16,
-    startStop: Object.freeze({ loadScale: 1.25, minStopTime: 0.5, maxLoadTime: 1.85 }),
+    startStop: Object.freeze({
+      loadScale: 1.25, minStopTime: 0.5, maxLoadTime: 1.85, holdKp: 28,
+      restartMax: 0.025, carryRestartMax: 0.033, carryRestartInset: 0.34,
+    }),
     restartInset: 0.25,
     swingGains: Object.freeze({ kp: 2, kd: 2.25 }),
     swingProfile: Object.freeze({ liftLead: 0.4, reachLag: 0.15, driveRamp: 0.08, pressTime: 0.04 }),
@@ -105,15 +114,17 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     radius: 0.85,
     stepLength: 0.102,
     maxSegments: 6,
-    width: 0.16,
+    width: 0.21,
+    maxNarrowing: 0.014,
     toeOut: 0.21,
     leadScale: 0.52,
     leadGain: 0.32,
     minLead: 0.03,
     maxLead: 0.122,
-    swingShift: 0.55,
+    swingShift: 0.60,
     clearance: 0.045,
-    yawCorrection: 0.15,
+    yawCorrection: 0.16,
+    yawGains: Object.freeze({ kp: 120, kd: 14 }),
     prepMargin: 0.008,
     prepShare: 0.5,
     prepSpeed: 0.09,
@@ -186,7 +197,8 @@ function expandRow(row: ArcSegmentTuning, stance: SingleLegSide, stepYaw: number
   const half = side * row.width / 2;
   const r = Math.sign(stepYaw) * row.radius;
   const forward = stepYaw === 0 ? row.radius * row.absDelta : (r - half) * Math.sin(stepYaw);
-  const left = half * (1 + Math.cos(stepYaw)) + r * (1 - Math.cos(stepYaw));
+  const arcLeft = half * (1 + Math.cos(stepYaw)) + r * (1 - Math.cos(stepYaw));
+  const left = side * Math.max(row.width - row.maxNarrowing, side * arcLeft);
   const foot = Object.freeze({ forward: forward * row.leadScale, left, yaw: -side * row.toeOut });
   return Object.freeze({ ...row, stance, stepYaw, foot });
 }

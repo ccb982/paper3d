@@ -1,4 +1,4 @@
-import { guardPose, holdPose, reachPose, relaxedPose, mixPose, pose, type ArmPose } from './handPoses';
+import { guardPose, holdPose, reachPose, mixPose, pose, type ArmPose } from './handPoses';
 import type { AttackKind, AttackSpec } from './combatArena';
 
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));

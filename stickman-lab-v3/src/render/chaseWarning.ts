@@ -38,8 +38,7 @@ export class ChaseWarning {
     scene.add(this.root, this.landing);
   }
 
-  update(dash: DashMotion | null, jump: Flight | null, floor: number): void {
-    const leap = jump && jump.action.kind !== 'turn' ? jump : null;
+  update(dash: DashMotion | null, leap: Flight | null, floor: number): void {
     this.landing.visible = !!leap && leap.phase !== 'land' && leap.phase !== 'settle';
     if (leap) {
       const p = leap.to;

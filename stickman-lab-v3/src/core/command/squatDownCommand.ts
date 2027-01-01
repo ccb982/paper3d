@@ -244,16 +244,15 @@ export class SquatDownCommand implements LowerBodyCommand {
     }
     if (!ctx.world.controlledFlight && st0f.feet[0]?.contact && st0f.feet[1]?.contact) {
       const { com, comVel } = ctx.sensors;
-      const kp = num('DOWN_KP_TEST', 0.7), kv = num('DOWN_KV_TEST', 1.5);
+      const kp = 0.7, kv = 1.5;
       const balance = solveStandStage1(ctx.world, st0f, ctx.dt, {
         cycleStance: true,
         copX: com[0]! + kv * comVel[0]! / omegaC + kp * (com[0]! - targetX),
         copZ: com[2]! + kv * comVel[2]! / omegaC + kp * (com[2]! - targetZ),
       });
-      const mix = num('DOWN_BLEND_TEST', 1);
       for (let i = 0; i < n; i++) {
         if (!/^(hip|knee|foot)_/.test(body.dofs[i]!.name)) continue;
-        this.tauGravity[i] = (1 - mix) * this.tauGravity[i]! + mix * balance.tau[i]!;
+        this.tauGravity[i] = balance.tau[i]!;
       }
     }
     // 被动刚度并入同一个 PD：foot2/knee2 加 KpPas/Bpas，不新增写手。

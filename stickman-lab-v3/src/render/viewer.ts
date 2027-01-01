@@ -547,6 +547,9 @@ export class Viewer {
   followShowcase = true;
   /** 跟随时间常数（秒）。越大越"懒"，0.18s 观感比较自然，且与帧率无关 */
   followTau = 0.18;
+  /** 招式期间兼顾对手，保持用户的镜头朝向和手动缩放设置。 */
+  actionFocus: { x: number; y: number; z: number; blend: number } | null = null;
+  private extraDistance = 0;
 
   // ---- 相机球坐标 ----
   camAz = DEFAULT_AZ;
@@ -653,10 +656,8 @@ export class Viewer {
       //   实现：贴图 set + UV 变换（THREE 的 uv 原点在左下，与素材坐标相反 ⇒ y 已翻转）。
       const uv = b.plateUv;
       const arm = /^(arm|hand)_[lr]$/.test(b.key) ? new ArmSurface(sk, i) : undefined;
-      let tex = loadTex(b.part.file, arm);
+      const tex = loadTex(b.part.file, arm);
       if (uv) {
-        tex = tex.clone();
-        tex.needsUpdate = true;
         tex.repeat.set(uv.width, uv.height);
         tex.offset.set(uv.x, uv.y);
       }
@@ -1147,21 +1148,35 @@ export class Viewer {
    */
   private updateCamera(doll: World, dt: number): void {
     const t = doll.torso().translation();
-    const k = 1 - Math.exp(-dt / Math.max(1e-3, this.followTau));
-    const wantX = this.overview ? this.overviewX : (this.followShowcase ? t.x : 0);
-    const wantZ = this.overview ? this.overviewZ : (this.followShowcase ? t.z : 0);
+    const focus = !this.overview && this.followShowcase ? this.actionFocus : null;
+    const k = 1 - Math.exp(-dt / (focus ? 0.11 : Math.max(1e-3, this.followTau)));
+    const cs = Math.cos(this.actor.rotation.y), sn = Math.sin(this.actor.rotation.y);
+    const wantX = this.overview ? this.overviewX : (this.followShowcase ? this.actor.position.x + cs * t.x + sn * t.z : 0);
+    const wantZ = this.overview ? this.overviewZ : (this.followShowcase ? this.actor.position.z - sn * t.x + cs * t.z : 0);
     const wantY = this.overview ? this.overviewY : (t.y * 0.9 + 0.25 + this.actor.position.y);
-    this.target.x += (wantX - this.target.x) * k;
-    this.target.z += (wantZ - this.target.z) * k;
-    this.target.y += (wantY - this.target.y) * k;
-
+    let dx = 0, dy = 0, dz = 0, extra = 0;
+    if (focus) {
+      dx = focus.x - wantX; dy = focus.y - wantY; dz = focus.z - wantZ;
+      // 远处只在飞行方向多留一点空间。飞越、下降和最后亮招时把双方都框进画面。
+      const span = Math.hypot(dx, dy, dz);
+      const radius = Math.min(4.5, span * 0.5);
+      const ratio = focus.blend * radius / Math.max(span, 1e-6);
+      dx *= ratio; dy *= ratio; dz *= ratio;
+      const halfFov = this.camera.fov * Math.PI / 360;
+      const fit = (radius + 1.05) / (Math.sin(halfFov) * Math.min(1, this.camera.aspect) * 0.9);
+      extra = focus.blend * Math.max(0, fit - this.camDist);
+    }
+    this.extraDistance = this.overview ? 0 : this.extraDistance + (extra - this.extraDistance) * k;
+    this.target.x += (wantX + dx - this.target.x) * k;
+    this.target.z += (wantZ + dz - this.target.z) * k;
+    this.target.y += (wantY + dy - this.target.y) * k;
     const ce = Math.cos(this.camEl);
     this.camDir.set(
       ce * Math.cos(this.camAz),
       Math.sin(this.camEl),
       ce * Math.sin(this.camAz),
     );
-    this.camera.position.copy(this.target).addScaledVector(this.camDir, this.camDist);
+    this.camera.position.copy(this.target).addScaledVector(this.camDir, this.camDist + this.extraDistance);
     this.camera.lookAt(this.target);
     this.camera.updateMatrixWorld();
   }
@@ -1210,6 +1225,35 @@ export class Viewer {
     const ev = sense.skin.events[0];
     line(`皮肤  ${ev ? `${ev.region} ΔF=${ev.magnitude.toFixed(0)}N Δz=${ev.df.z.toFixed(0)}N @(${ev.x.toFixed(2)},${ev.z.toFixed(2)})` : '无新接触/冲击'}  dSkin=${sense.skin.delta.z.toFixed(0)}N`, PY + 174, ev ? '#fbbf24' : '#9fb4c8');
     line('检测层不写执行器；回正由 PD 负责。', PY + 208, '#9fb4c8');
+  }
+
+  /** 蹲起切入/退出局部坐标时，把上一帧的滤波状态一起搬进新坐标系。
+   * 世界位置不变，下一帧仍可照常平滑。地形支撑高度是实际位移，不参与换基。 */
+  setActorFrame(x: number, y: number, z: number, yaw: number): void {
+    const { position, rotation, quaternion } = this.actor;
+    if (x !== position.x || z !== position.z || yaw !== rotation.y) {
+      const previous = quaternion.clone();
+      rotation.y = yaw;
+      const inverse = quaternion.clone().invert();
+      const offset = new THREE.Vector3(position.x - x, 0, position.z - z).applyQuaternion(inverse);
+      const delta = inverse.multiply(previous);
+      for (const { mesh, skin } of this.plates) {
+        if (!skin) {
+          mesh.position.applyQuaternion(delta).add(offset);
+          mesh.quaternion.premultiply(delta);
+        } else if (skin.qS) {
+          for (let i = 0; i < skin.b.segBody.length; i++) {
+            this.tmpV.fromArray(skin.segT, i*3).applyQuaternion(delta).add(offset).toArray(skin.segT, i*3);
+            this.tmpQ.fromArray(skin.qS, i*4).premultiply(delta).toArray(skin.qS, i*4);
+          }
+        }
+      }
+      for (const { p, q } of this.armFrames.bones) {
+        p.applyQuaternion(delta).add(offset);
+        q.premultiply(delta);
+      }
+    }
+    position.set(x, y, z);
   }
 
   /** 分解重组时继续使用同一张带腕关节的网格。材质与几何体仍归 Viewer 所有。 */
@@ -1290,7 +1334,7 @@ export class Viewer {
     // 相机前方向：从相机指向目标
     this.sortDir.copy(this.target).sub(this.camera.position).normalize();
     for (let i = 0; i < this.plates.length; i++) {
-      this.tmpV.copy(this.plates[i].sortPos).sub(this.camera.position);
+      this.tmpV.copy(this.plates[i].sortPos).applyQuaternion(this.actor.quaternion).add(this.actor.position).sub(this.camera.position);
       this.depths[i] = this.tmpV.dot(this.sortDir);
     }
     const artZ = doll.sk.bodies;

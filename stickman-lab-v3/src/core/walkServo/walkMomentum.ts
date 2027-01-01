@@ -48,6 +48,7 @@ export interface WalkMomentumInput {
   pelvisOmegaRef?: number;
   pelvisAlphaRef?: number;
   turnYaw?: boolean;
+  yawGains?: Readonly<{ kp: number; kd: number }>;
   /** 转向地面 yaw 摩擦矩上限（N·m，由接触脚能力预算给出）。 */
   yawMomentCap?: number;
   /** 单一强度档位（由命令层按阶段决定）：normal=巡航；strong=启动/第一步/停止双支撑；hold=静止保持。 */
@@ -206,8 +207,8 @@ export class WalkMomentumController {
     if (inp.turnYaw) {
       const envYaw = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
       const envNumYaw = (k: string, d: number): number => { const v = Number(envYaw[k]); return Number.isFinite(v) ? v : d; };
-      const kpYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KP', 80));
-      const kdYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KD', 11));
+      const kpYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KP', inp.yawGains?.kp ?? 80));
+      const kdYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KD', inp.yawGains?.kd ?? 11));
       const inertiaEnv = envNumYaw('SQC_FAST_TURN_YAW_INERTIA', 0.4);
       const yawMomentSign = Number(envYaw.SQC_FAST_TURN_YAW_MOMENT_SIGN ?? 1) < 0 ? -1 : 1;
       let tau: number;

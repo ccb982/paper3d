@@ -1,6 +1,6 @@
 import {
   ATTACK_SPECS, CombatArena, type AttackKind, type AttackPlan, type AttackSpec, type BallTarget,
-  type CombatEvent, type CombatWeapon,
+  type CombatEvent, type CombatWeapon, type RangedKind,
 } from './combatArena';
 
 export type CombatActionType = 'idle' | 'move' | 'attack';
@@ -9,8 +9,9 @@ export interface CombatHost {
   getPose(): { x: number; z: number; yaw: number };
   getHand(kind: 'knife' | 'bomb' | 'none'): { x: number; y: number; z: number };
   getWeapon(): CombatWeapon;
-  consumeBomb(): void;
+  consumeBomb(projectileId: number): void;
   canAct(): boolean;
+  canFireWalking?(): boolean;
   isTurning(): boolean;
   turnTo(deltaYaw: number): void;
   isApproaching(): boolean;
@@ -82,14 +83,20 @@ export class CombatDirector {
   }
 
   /** 追击只有一个队列。同步接受或拒绝这一招，战斗层不再二次排队、追踪瞄点或自行转身。 */
-  tryStartAttackOn(targetId: number, aim: { x: number; z: number }, lead: number): boolean {
-    if (this.active || this.cooldown > 0 || !this.host.canAct() || this.host.isTurning()) return false;
+  tryStartAttackOn(targetId: number, aim: { x: number; z: number }, lead: number, ranged?: RangedKind): boolean {
+    if (this.active || this.cooldown > 0) return false;
+    const walkingShot = ranged === 'swordWave' && this.host.canFireWalking?.();
+    if (!walkingShot && (!this.host.canAct() || this.host.isTurning())) return false;
     const target = this.arena.targets.find(t => t.id === targetId && t.alive);
     if (!target) return false;
     const origin = this.host.getPose();
     const d = Math.hypot(target.x - origin.x, target.z - origin.z);
-    const kind = this.arena.selectAttack(this.host.getWeapon(), d);
+    const kind = ranged ?? this.arena.selectAttack(this.host.getWeapon(), d);
     if (kind === 'approach' || kind === 'dashImpact') return false;
+    const spec = ATTACK_SPECS[kind];
+    if (ranged && spec.weapon !== this.host.getWeapon()) return false;
+    if (d < spec.minRange || d > spec.maxRange + 1e-6
+      || (ranged && Math.hypot(aim.x - origin.x, aim.z - origin.z) > spec.maxRange + 1e-6)) return false;
     const yaw = Math.atan2(origin.z - aim.z, aim.x - origin.x);
     if (d >= 0.25 && Math.abs(wrapPi(yaw - origin.yaw)) > FACE_TOL) return false;
     this.startAttack(ATTACK_SPECS[kind], origin, target, { ...aim, t: lead }, true);
@@ -166,15 +173,15 @@ export class CombatDirector {
       }
       if (!a.released && a.t >= a.spec.windup) {
         a.released = true;
-        const origin = this.host.getPose();
+        const target = a.locked ? { id: a.targetId, origin: a.origin } : undefined;
         const hand = this.host.getHand(a.kind === 'swordWave' ? 'knife' : a.kind === 'bombThrow' ? 'bomb' : 'none');
         if (a.kind === 'swordWave') {
-          this.arena.spawnSwordWave(hand, a.aim);
+          this.arena.spawnSwordWave(hand, a.aim, target);
         } else if (a.kind === 'bombThrow') {
-          this.host.consumeBomb();
-          this.arena.spawnBomb(hand, a.aim);
+          const projectile = this.arena.spawnBomb(hand, a.aim, target);
+          this.host.consumeBomb(projectile.id);
         } else {
-          const hits = this.arena.resolveArea(a.kind, a.aim.x, a.aim.z, a.spec.areaRadius, a.spec.damage);
+          const hits = this.arena.resolveArea(a.kind, a.aim.x, a.aim.z, a.spec.areaRadius, a.spec.damage, target);
           this.arena.events.push({ type: 'explode', kind: a.kind, x: a.aim.x, z: a.aim.z, radius: a.spec.areaRadius });
           if (!hits.length) this.lastEvent = `${a.spec.label} 未命中（范围 ${a.spec.areaRadius.toFixed(2)}m）`;
         }

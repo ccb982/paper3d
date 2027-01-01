@@ -1,0 +1,59 @@
+import { ATTACK_SPECS, HAIMAO_RANGE, MAX_BOMB_ARC, bombArc, projectileTime, type CombatWeapon, type RangedKind } from '../combat/combatArena';
+import type { RouteTerrain } from '../movement/routePlanner';
+import type { ChaseConfig, ChasePoint, Intercept, TargetSnapshot } from './chaseTypes';
+import { distance, groundAt, needsJump, pointAt } from './groundSupport';
+
+/** 仅决定两种远程招式都可用时的偏好。剑气被遮挡时仍可直接用抛射。
+ * 进入玩家射程后要边打边走，距离安全时可以停下来多用炸弹。
+ */
+export function preferredRanged(weapon: CombatWeapon, waves: number, steps: number,
+  d: number, cfg: ChaseConfig): RangedKind {
+  if (weapon === 'bomb') return 'bombThrow';
+  if (weapon === 'knife' && waves >= 2 && (d > cfg.playerRange || steps >= cfg.swordWalkSteps)) return 'bombThrow';
+  return 'swordWave';
+}
+
+/** 只根据已观测的速度迭代求解前摇 + 飞行时间。起手前可重算，出手后不再追踪。 */
+export function rangedIntercept(terrain: RouteTerrain, origin: ChasePoint, target: TargetSnapshot,
+  kind: RangedKind, wait = 0): Intercept | null {
+  const spec = ATTACK_SPECS[kind], d = distance(origin, target);
+  if (d < spec.minRange || d > spec.maxRange + 1e-6) return null;
+  const delay = wait + spec.windup;
+  let lead = delay + projectileTime(kind, d);
+  for (let i = 0; i < 6; i++) {
+    const length = Math.hypot(target.x + target.vx * lead - origin.x, target.z + target.vz * lead - origin.z);
+    const next = delay + projectileTime(kind, Math.min(length, spec.maxRange));
+    if (Math.abs(next - lead) < 0.001) break;
+    lead = next;
+  }
+  const dx = target.x + target.vx * lead - origin.x, dz = target.z + target.vz * lead - origin.z;
+  const scale = Math.min(1, spec.maxRange / Math.max(1e-6, Math.hypot(dx, dz)));
+  const aim = pointAt(terrain, origin.x + dx * scale, origin.z + dz * scale);
+  const from = { ...origin, y: origin.y + 1.2 };
+  if (kind === 'swordWave') {
+    if (!terrain.lineOfSight(from, { ...aim, y: aim.y + 0.95 }, 0.12).visible) return null;
+  } else if (bombArc(from, { ...aim, y: aim.y + 0.16 }, (x, z) => groundAt(terrain, x, z)) > MAX_BOMB_ARC) return null;
+  return { ...aim, lead, eta: lead, score: 1 / (1 + 0.05 * lead), attackNow: true, ranged: kind };
+}
+
+/** 走位也保持面向玩家，让下一发剑气可以接在步行周期内。 */
+export function firingPosition(terrain: RouteTerrain, origin: ChasePoint, target: TargetSnapshot,
+  cfg: ChaseConfig, canHop: boolean): Intercept | null {
+  const d = distance(origin, target);
+  if (d < cfg.rangedMin || d > HAIMAO_RANGE) return null;
+  // 可跨障时保留完整前进方向，让路线层排出走近、越障、续走。不要把换位点截在墙前。
+  const forward = pointAt(terrain, target.x, target.z);
+  if (canHop && needsJump(terrain, origin, forward)) {
+    return { ...forward, lead: 0, eta: d / cfg.predictWalkSpeed, score: 0.5, reposition: true };
+  }
+  const ux = (target.x - origin.x) / d, uz = (target.z - origin.z) / d;
+  for (const side of [0, 1, -1]) {
+    for (const step of [Math.min(2, d), 1, 0.45]) {
+      const p = pointAt(terrain, origin.x + step * (ux - uz * side),
+        origin.z + step * (uz + ux * side));
+      if (distance(p, target) > HAIMAO_RANGE || needsJump(terrain, origin, p)) continue;
+      return { ...p, lead: 0, eta: distance(origin, p) / cfg.predictWalkSpeed, score: 0.5, reposition: true };
+    }
+  }
+  return null;
+}

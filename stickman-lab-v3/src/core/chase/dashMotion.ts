@@ -1,25 +1,32 @@
 import { distance, heading, wrapYaw } from './groundSupport';
+import { DashFlyover, FLY } from './dashFlyover';
 
 export type DashPhase = 'crouch' | 'charge' | 'approach' | 'aim' | 'strike' | 'brake' | 'settle' | 'ended';
-export interface DashPlayer { x: number; z: number; vx: number; vz: number }
+export interface DashPlayer {
+  x: number; z: number; y: number; vx: number; vz: number;
+  /** 玩家视线在地面的单位投影，可以独立于移动方向。 */
+  viewX: number; viewZ: number;
+}
+type Clear = (from: XZ, next: XZ) => boolean;
 type XZ = { x: number; z: number };
 
 // 招式时间都用仿真秒。前摇和最后的停顿给玩家留出不同的反应窗口。
 export const DASH = {
   windup: 2, crouch: 1.56, hover: 0.26, low: 0.11,
-  approachSpeed: 7.5, approachTime: 1.5, standOff: 1.95, runUp: 3.3,
-  aim: 0.33, strikeSpeed: 14, brake: 0.58,
+  standOff: FLY.front, viewAngle: Math.PI / 8,
+  show: 0.35, aim: 0.65, strikeSpeed: 14, brake: 0.58,
 } as const;
 const sat = (u: number) => Math.max(0, Math.min(1, u));
 const smooth = (u: number) => sat(u) ** 2 * (3 - 2 * sat(u));
 
 /** 冲刺只接收本拍玩家观测和前方通行检查，完全不知道队列、拦截点和跳跃落点。
- * 悬浮蓄力 → 有空间则贴地接近 → 面前亮招 → 锁方向加速撞击 → 未命中才刹停。
+ * 悬浮蓄力 → 飞过头顶降至玩家视野内 → 保持可见 → 锁方向预警 → 直线撞击 → 未命中才刹停。
  */
 export class DashMotion {
   phase: DashPhase = 'crouch';
   time = 0;
   elapsed = 0;
+  travelled = 0;
   x: number;
   z: number;
   yaw: number;
@@ -27,11 +34,19 @@ export class DashMotion {
   load = 0;
   lift = 0;
   thrust = 0;
+  visibleTime = 0;
+  stage: 'flyover' | 'front' | 'show' = 'flyover';
+  roll = 0;
+  pitch = 0;
+  private curve: DashFlyover | null = null;
   private strikeLength = 0;
   private strikeTime = 0;
   private brakeLift = 0;
   private brakeLoad = 0;
   private brakeThrust = 0;
+  private brakeRoll = 0;
+  private brakePitch = 0;
+  private brakeDuration: number = DASH.brake;
 
   constructor(origin: XZ, yaw: number) {
     this.x = origin.x;
@@ -39,13 +54,14 @@ export class DashMotion {
     this.yaw = yaw;
   }
 
-  get attacking(): boolean { return this.phase === 'approach' || this.phase === 'strike'; }
+  get attacking(): boolean { return this.phase === 'strike'; }
 
   /** 仅供地面预警使用，不是运动目标。最后一撞的方向、距离及剩余时间由技能自己保存。 */
   get warning() {
     const locked = this.phase === 'aim' || this.phase === 'strike';
     const remaining = this.phase === 'strike' ? this.strikeLength * (1 - smooth(this.time / this.strikeTime)) : this.strikeLength;
-    const progress = this.phase === 'aim' ? this.time / DASH.aim : this.elapsed / DASH.windup;
+    const progress = this.phase === 'aim' ? this.time / DASH.aim
+      : this.phase === 'approach' ? this.visibleTime / DASH.show : this.elapsed / DASH.windup;
     return { locked, progress: sat(progress), distance: remaining };
   }
 
@@ -56,30 +72,39 @@ export class DashMotion {
       this.brakeLift = this.lift;
       this.brakeLoad = this.load;
       this.brakeThrust = this.thrust;
+      this.brakeRoll = this.roll;
+      this.brakePitch = this.pitch;
+      // 飞越中失去目标时也要平滑下降。三次缓动的峰值速度是平均值的 1.5 倍。
+      this.brakeDuration = Math.max(DASH.brake, 0.18 + this.lift * 1.5 / 8);
     }
   }
 
-  private turn(target: XZ, dt: number): number {
-    const delta = wrapYaw(heading(this, target) - this.yaw);
-    const limit = 7.5 * dt;
+  private turn(yaw: number, dt: number): number {
+    const delta = wrapYaw(yaw - this.yaw);
+    const limit = (this.phase === 'approach' ? 5.2 : 3.4) * dt;
     this.yaw = wrapYaw(this.yaw + Math.max(-limit, Math.min(limit, delta)));
     return delta;
   }
 
-  private lockStrike(target: DashPlayer): void {
-    // 只在最后一次亮招时预瞄。锁定后玩家横向闪避，海猫不会在撞击途中拐弯。
+  private strikeAim(target: DashPlayer): XZ {
     const v = Math.hypot(target.vx, target.vz);
-    const t = Math.min(0.35, 0.55 / Math.max(0.01, v));
-    const aim = { x: target.x + target.vx * t, z: target.z + target.vz * t };
+    const t = Math.min(DASH.aim + DASH.standOff / DASH.strikeSpeed, 1.5 / Math.max(0.01, v));
+    return { x: target.x + target.vx * t, z: target.z + target.vz * t };
+  }
+
+  private lockStrike(target: DashPlayer): void {
+    // 锁定后横向闪避有效，之后的视角、移速和位置都不会改变这次撞击。
+    const aim = this.strikeAim(target);
     const d = distance(this, aim);
-    if (d > 0.08) this.yaw = wrapYaw(this.yaw + Math.max(-0.28, Math.min(0.28, wrapYaw(heading(this, aim) - this.yaw))));
-    this.strikeLength = Math.max(1.45, Math.min(4.5, d + 0.95));
+    this.yaw = heading(this, aim);
+    this.strikeLength = d + 1;
     this.strikeTime = Math.max(0.28, this.strikeLength * 1.5 / DASH.strikeSpeed);
     this.speed = 0;
     this.enter('aim');
   }
 
-  step(dt: number, target: DashPlayer | null, clear: (from: XZ, next: XZ) => boolean): void {
+  step(dt: number, target: DashPlayer | null, clear: Clear, canSee: Clear,
+    floor: (p: XZ) => number, baseY: number): void {
     this.elapsed += dt;
     this.time += dt;
     if (!target && this.phase !== 'strike' && this.phase !== 'brake' && this.phase !== 'settle' && this.phase !== 'ended') {
@@ -88,34 +113,52 @@ export class DashMotion {
     if (this.phase === 'crouch' || this.phase === 'charge') {
       if (!target) return;
       const d = distance(this, target);
-      const error = d > 0.08 ? this.turn(target, dt) : 0;
+      const error = d > 0.08 ? this.turn(heading(this, target), dt) : 0;
       // 腿的垂直缩短量近似随屈曲角平方增长。同步抬脚，避免先把直立身体抬高。
       const u = sat(this.elapsed / DASH.crouch);
       this.load = smooth(u) ** 0.65;
       this.lift = DASH.hover * this.load ** 2;
       if (this.elapsed >= DASH.crouch && this.phase === 'crouch') this.enter('charge');
       if (this.elapsed >= DASH.windup && Math.abs(error) < 0.09) {
-        if (d >= DASH.runUp) this.enter('approach');
-        else this.lockStrike(target);
+        this.curve = new DashFlyover(this, target, baseY + this.lift);
+        this.enter('approach');
       } else if (this.elapsed >= DASH.windup + 0.6) this.enter('brake');
       return;
     }
 
-    let travel = 0;
     if (this.phase === 'approach' && target) {
-      const d = distance(this, target);
-      const error = this.turn(target, dt);
-      this.lift = DASH.hover + (DASH.low - DASH.hover) * smooth(this.time / 0.24);
-      const remaining = Math.max(0, d - DASH.standOff);
-      if ((remaining < 0.05 && Math.abs(error) < 0.10) || this.time >= DASH.approachTime) {
-        if (d <= DASH.runUp + 0.5 && Math.abs(error) < 0.2) this.lockStrike(target);
-        else this.enter('brake');
+      const curve = this.curve!;
+      const p = curve.sample(this.time, dt, target, floor);
+      if (!p || this.time > curve.duration + FLY.descent + 1.8) {
+        this.enter('brake');
         return;
       }
-      const wanted = Math.min(DASH.approachSpeed, Math.sqrt(2 * 28 * remaining)) * Math.max(0, Math.cos(error));
-      this.speed += Math.max(-32 * dt, Math.min(30 * dt, wanted - this.speed));
-      travel = Math.min(remaining, this.speed * dt);
-    } else if (this.phase === 'aim') {
+      this.stage = p.descent === 0 ? 'flyover' : 'front';
+      this.travelled += distance(this, p);
+      this.x = p.x;
+      this.z = p.z;
+      this.speed = p.speed;
+      this.roll = p.roll;
+      this.pitch = p.pitch;
+      this.lift = Math.max(DASH.low, p.y - baseY + DASH.low * smooth(p.descent));
+      // 在下降途中转回身，面对玩家。接近与飞越期间不做伤害判定。
+      const aim = this.strikeAim(target);
+      const headingTo = p.descent < 0.18 ? p.direction : heading(this, aim);
+      const error = this.turn(headingTo, dt);
+      const d = distance(this, target);
+      const dot = (this.x - target.x) * target.viewX + (this.z - target.z) * target.viewZ;
+      const front = dot >= Math.cos(DASH.viewAngle) * d;
+      const close = Math.abs(d - DASH.standOff) < 0.35;
+      // 正面亮招期间仍跟随玩家。必须连续在视野中、无遮挡、有最后一撞的直线通路。
+      const visible = p.descent >= 1 && front && close && Math.abs(error) < 0.12
+        && this.lift < 0.4 && clear(this, target) && canSee(this, target);
+      this.visibleTime = visible ? this.visibleTime + dt : 0;
+      if (visible) this.stage = 'show';
+      if (this.visibleTime + 1e-8 >= DASH.show) this.lockStrike(target);
+      return;
+    }
+    let travel = 0;
+    if (this.phase === 'aim') {
       this.lift += (DASH.low - this.lift) * Math.min(1, dt * 20);
       if (this.time >= DASH.aim) this.enter('strike');
     } else if (this.phase === 'strike') {
@@ -126,11 +169,14 @@ export class DashMotion {
       this.lift = DASH.low;
       if (u >= 1) this.enter('brake');
     } else if (this.phase === 'brake') {
-      const u = sat(this.time / DASH.brake);
+      const u = sat(this.time / this.brakeDuration);
+      const level = 1 - smooth(this.time / 0.28);
       this.speed = 0;
       this.thrust = this.brakeThrust * (1 - smooth(u * 2.5));
       this.load = this.brakeLoad * (1 - smooth(u));
-      this.lift = this.brakeLift * (1 - smooth((u - 0.36) / 0.64));
+      this.pitch = this.brakePitch * level;
+      this.roll = this.brakeRoll * level;
+      this.lift = this.brakeLift * (1 - smooth((this.time - 0.18) / (this.brakeDuration - 0.18)));
       if (u >= 1) this.enter('settle');
     }
     if (travel <= 0) return;
@@ -140,6 +186,7 @@ export class DashMotion {
       this.enter('brake');
       return;
     }
+    this.travelled += travel;
     this.x = next.x;
     this.z = next.z;
   }

@@ -1,6 +1,6 @@
 // 粗地块 chunk 形态预设：移植自《全新的游戏》TerrainPresets 的粗口径（角色槽位→粗地块）。
 // 每个 chunk 按 seed+坐标抽一个形态；相邻 chunk 去重；chunk 外圈 1 圈地块强制 h=0 作为共享通路，
-// 内部 13×13 个 4m 地块由预设塑形。高差 >0.5m 的台阶/高台/陡壁按规则需要跳跃。
+// 内部 13×13 个 4m 地块由预设塑形。高差超限的台阶/高台/陡壁按规则需要跳跃。
 import { hash2, vnoise } from './terrainNoise';
 import {
   BLOCK_SIZE, BLOCKS_PER_SIDE, TILES_BY_KEY,

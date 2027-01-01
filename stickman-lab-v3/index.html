@@ -2,6 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
     <title>火柴人实验室 v2 · stickman-lab-v2</title>
     <style>
@@ -44,7 +45,7 @@
       body.walk-check #actions :is(.title, [data-act=freeArcToggle], [data-act=walkstop]) { order: -1; }
       body.walk-check #actions .seed-row [data-act=terrainSeedRandom] { grid-column: 1 / -1; }
       body.walk-check .hint { display: none; }
-      body.chasing #actions :is(.title, [data-act=chaseToggle], [data-act=roamToggle], [data-act=reassemble]) { order: -2; }
+      body.chasing #actions :is(.title, [data-act=chaseToggle], [data-act=roamToggle], [data-act=playerFire], [data-act=reassemble]) { order: -2; }
       body.chasing #hud.compact { width: min(312px, 35vw); }
       body.chasing #walk-summary { font-size: 12px; }
       body.walk-check #playback { left: 12px; transform: none; }
@@ -173,6 +174,7 @@
       <button data-act="terrainFollow">回到角色视角</button>
       <button data-act="roamToggle" class="active">巡游玩家：开</button>
       <button data-act="chaseToggle" class="active">追击算法：开</button>
+      <button data-act="playerFire" title="由橙色玩家主动向海猫射击">玩家反击</button>
       <button data-act="freeArcToggle">随机行走：关</button>
       <button data-act="bow">鞠躬</button>
       <button data-act="slsR">单腿站立（右支撑）</button>

@@ -69,6 +69,8 @@ export class World {
   driveEnabled = true;
   /** 手持物的虚拟负载（重量给站姿伺服做补偿；点在手上/物件处） */
   heldLoad: HeldLoad | null = null;
+  /** 上身正在执行锁定的攻击，行走层让出双臂。 */
+  combatArmsActive = false;
   /** ★ 各自由度原始限位快照（状态化限位的恢复基准） */
   private readonly dofLimits0 = new Map<number, { min: number; max: number; tauMax: number; velMax: number }>();
   /**
@@ -155,8 +157,15 @@ export class World {
   }
 
   reset(): void {
+    this.restoreStandPose();
+    this.limbs.reset();
+  }
+
+  /** 收脚和重新定向后刷新局部站姿与接触参考。战斗时钟、护甲与外部目标不受影响。 */
+  restoreStandPose(): void {
     this.controlledFlight = false;
     this.heldLoad = null;
+    this.combatArmsActive = false;
     this.setCarryWristFlex(false);
     resetStandRighting(this);
     this.body.reset();
@@ -166,7 +175,6 @@ export class World {
     applySpineCurve(this.body);   // ★ 脊柱自然 S 形（用户 2026-10-16）
     captureStandHome(this);
     this.drive.captureRest();
-    this.limbs.reset();     // ★ 被动刚度基准=当前姿态（否则被动弹簧把脊柱拉直="一直往后拉"）
   }
 
   setGravityZero(): void {

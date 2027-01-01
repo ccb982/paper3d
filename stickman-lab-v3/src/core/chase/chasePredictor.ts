@@ -1,5 +1,6 @@
 import type { RouteTerrain } from '../movement/routePlanner';
 import { dashEta, dashInRange, jumpTiming } from './skills';
+import { firingPosition, rangedIntercept } from './ranged';
 import type { ChaseCapabilities, ChaseConfig, ChasePoint, Intercept, TargetSnapshot } from './chaseTypes';
 import { canStand, distance, groundAt, needsJump, pointAt } from './groundSupport';
 
@@ -37,11 +38,12 @@ export function inReach(terrain: RouteTerrain, from: ChasePoint, target: TargetS
 function arrival(d: number, blocked: boolean, cfg: ChaseConfig, caps: ChaseCapabilities): number {
   if (d < cfg.stopDist && !blocked) return 0;
   // 粗估抵达窗口，只用于比较位置。实际动作与顺序由路线规划层确定。
-  if (!blocked && dashInRange(d, cfg, caps)) return dashEta(d);
-  if (caps.canHop && (blocked || d >= cfg.dashMin) && (d <= cfg.hopMax || !caps.canJump || d <= cfg.farJumpDist)) {
-    return jumpTiming('hop', Math.min(d, cfg.hopMax), 0.58).total;
+  if (caps.canHop && blocked && d <= cfg.hopMax) return jumpTiming('hop', d, 0.58).total;
+  if (caps.canJump && d > cfg.farJumpDist) {
+    const advance = Math.min(cfg.jumpMax, d - cfg.jumpStandOff);
+    return jumpTiming('jump', advance, 1.4).total + Math.max(0, d - advance - cfg.attackRange) / cfg.predictWalkSpeed;
   }
-  if (caps.canJump && d > cfg.hopMax && (blocked || d > cfg.farJumpDist)) return jumpTiming('jump', d, 1.4).total;
+  if (!blocked && dashInRange(d, cfg, caps)) return dashEta(d);
   return d / cfg.predictWalkSpeed;
 }
 
@@ -53,6 +55,11 @@ export function chooseIntercept(
   cfg: ChaseConfig, caps: ChaseCapabilities, wait = 0,
 ): Intercept | null {
   const position = (t: number) => ({ x: target.x + target.vx * t, z: target.z + target.vz * t });
+  // 已经拿到手的炸弹优先投出，避免取弹过程中玩家靠近就把它换掉。
+  if (caps.canAttack && caps.ranged?.weapon === 'bomb' && caps.ranged.ready) {
+    const throwNow = rangedIntercept(terrain, origin, target, 'bombThrow', wait);
+    if (throwNow) return throwNow;
+  }
   const now = inReach(terrain, origin, target, caps);
   if (now && wait * target.speed < 0.15) {
     const lead = Math.min(cfg.maxLead, wait + (caps.attackLead ?? cfg.attackLead));
@@ -62,8 +69,21 @@ export function chooseIntercept(
 
   // 冲刺可从平地接近玩家，拦截评分不要求在玩家脚下停稳。
   const currentDistance = distance(origin, target);
-  const directDash = dashInRange(currentDistance, cfg, caps)
+  const directJump = caps.canJump && currentDistance > cfg.farJumpDist;
+  const directDash = !directJump && dashInRange(currentDistance, cfg, caps)
     && !needsJump(terrain, origin, { x: target.x, z: target.z, y: target.groundY });
+  if (!directDash && caps.canAttack && caps.ranged && currentDistance >= cfg.rangedMin
+      && currentDistance <= cfg.attackRange + 1e-6) {
+    const preferred = caps.ranged.preferred;
+    const needsWeapon = caps.ranged.weapon !== (preferred === 'swordWave' ? 'knife' : 'bomb');
+    if (caps.ranged.ready || needsWeapon) {
+      const shot = rangedIntercept(terrain, origin, target, preferred, wait)
+        ?? rangedIntercept(terrain, origin, target, preferred === 'swordWave' ? 'bombThrow' : 'swordWave', wait);
+      if (shot && (caps.ranged.ready || (shot.ranged === 'swordWave' ? 'knife' : 'bomb') !== caps.ranged.weapon)) return shot;
+    }
+    const position = firingPosition(terrain, origin, target, cfg, caps.canHop);
+    if (position) return position;
+  }
   const reach = Math.min(1.55, Math.max(0.4, caps.weaponReach));
   const moving = target.speed > 0.08;
   const fx = moving ? target.vx / target.speed : 1, fz = moving ? target.vz / target.speed : 0;
@@ -89,7 +109,7 @@ export function chooseIntercept(
       0.4 * cover(target.x, target.z)
       + 0.3 * cover(center.x - fz * spread, center.z + fx * spread)
       + 0.3 * cover(center.x + fz * spread, center.z - fx * spread));
-    const score = coverage / (1 + 0.055 * eta) * (blocked && !caps.canJump ? 0.15 : 1);
+    const score = coverage / (1 + 0.055 * eta) * (blocked && !caps.canHop && !directJump ? 0.15 : 1);
     if (!best || score > best.score) best = { ...p, lead, eta, score };
   };
   // 在预测线上和它的两侧、地块内侧找可站点，避免把拦截点定在高台棱边。

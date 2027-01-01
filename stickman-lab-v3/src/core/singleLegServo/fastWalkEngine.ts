@@ -329,7 +329,11 @@ export class FastWalkEngine {
     const p = pelvis.translation();
     const pq = pelvis.rotation();
     const ang = worldAngles(pq);
-    const front = this.cycle ? leadingFoot(st.feet, ang[1]) : null;
+    // 取物起身后腰还在回正。用双脚的平均朝向判定前后脚，避免把并排宽站误作错步。
+    const left = captureFoot(st.feet[0], part('foot_l').rotation());
+    const right = captureFoot(st.feet[1], part('foot_r').rotation());
+    const feetYaw = left.yaw + 0.5 * wrapPi(right.yaw - left.yaw);
+    const front = this.cycle ? leadingFoot(st.feet, feetYaw) : null;
     if (front) {
       this.stance = front;
       this.swing = other(front);
@@ -341,8 +345,8 @@ export class FastWalkEngine {
     this.comY0 = st.comY;
     this.ikPos = [p.x, p.y, p.z];
     this.ikQ = { x: pq.x, y: pq.y, z: pq.z, w: pq.w };
-    const stanceFoot = captureFoot(sf, part('foot_' + this.stance).rotation());
-    const swingFoot = captureFoot(wf, part('foot_' + this.swing).rotation());
+    const stanceFoot = this.stance === 'l' ? left : right;
+    const swingFoot = this.stance === 'l' ? right : left;
     const homeYaw = getStandHomeFootYaw(w);
     const measuredYaw = {
       l: this.stance === 'l' ? stanceFoot.yaw : swingFoot.yaw,
@@ -448,7 +452,7 @@ export class FastWalkEngine {
     this.stepInterval = envNum('SQC_FAST_INTERVAL_INIT', 0.82);
     this.prevConfirmT = 0;
     const off = this.alignMode ? 0
-      : (this.turnMode && this.turnInput?.mode === 'arc' && !!st.whole ? -0.02 : envNum('SQC_FAST_PREP_FOOT_OFFSET', 0.008));
+      : (!this.cycle && this.turnMode && this.turnInput?.mode === 'arc' && !!st.whole ? -0.02 : envNum('SQC_FAST_PREP_FOOT_OFFSET', 0.008));
     // 移重以实测支撑脚为终点。转过身后两脚的前后错位也必须走完。
     const yaw = this.cycle ? this.pelvisYaw0 : 0;
     this.prepX0 = this.cycle ? st.comX : this.xHold;
@@ -791,7 +795,7 @@ export class FastWalkEngine {
     this.turnSwingFreeze = null;
     this.turnSwingCycle = null;
     if (this.cycle?.row) {
-      this.turnLoadCycle = this.cycle.load(this.cycleBoundary(st, yawNow), this.stopRequested);
+      this.turnLoadCycle = this.cycle.load(this.cycleBoundary(st, yawNow), this.stopRequested, (this.w.heldLoad?.mass ?? 0) > 0);
       if (!this.turnLoadCycle) this.failCycle();
       return;
     }
@@ -848,7 +852,7 @@ export class FastWalkEngine {
   }
 
   private applyArmMomentum(mm: WalkMomentumOutput | null): void {
-    if (!mm) return;
+    if (!mm || this.w.combatArmsActive) return;
     if (!this.w.heldLoad) {
       for (const side of ['l', 'r'] as const) {
         const armPitch = side === 'l' ? mm.armPitchL : mm.armPitchR;
@@ -1108,6 +1112,7 @@ export class FastWalkEngine {
       this.prepReadyT = readyNow ? this.prepReadyT + dt : 0;
       (globalThis as { __SQC_FAST_PREP?: unknown }).__SQC_FAST_PREP = {
         t: +this.t.toFixed(2), align: this.alignMode ? 1 : 0,
+        stance: this.stance, loadTime: this.turnLoadCycle?.loadTime, heldMass: w.heldLoad?.mass ?? 0,
         xiX: +xi.x.toFixed(3), xiZ: +xi.z.toFixed(3),
         comMargin: +comMargin.toFixed(4), xcomMargin: +xcomMargin.toFixed(4),
         dcmReady, dcmCapReady, comInside, loadReady, gripReady, velReady, readyNow,
@@ -1598,7 +1603,7 @@ export class FastWalkEngine {
         xRef: feetMidX, vRef: 0, aRef: 0,
         latRef: { z: feetMidZ, vz: 0, az: 0 }, pelvisYaw0: this.pelvisYaw0,
       });
-      const kH = this.turnMode ? envNum('SQC_FAST_TURN_HOLD_KP', 10.0) : envNum('SQC_FAST_HOLD_KP', 6.0);
+      const kH = this.turnMode ? envNum('SQC_FAST_TURN_HOLD_KP', this.cycle?.startStop?.holdKp ?? 10.0) : envNum('SQC_FAST_HOLD_KP', 6.0);
       const dH = this.turnMode ? envNum('SQC_FAST_TURN_HOLD_KD', 10.0) : envNum('SQC_FAST_HOLD_KD', 8.0);
       trackingGains = { kpX: kH, kvX: dH, kpZ: kH, kvZ: dH, accClampX: 1.6, accClampZ: 1.6 };
     } else if (this.mode === 'prep') {
@@ -2143,11 +2148,11 @@ export class FastWalkEngine {
       mode: this.mode,
       stance: frameStance, swing: frameSwing,
       swingU: this.mode === 'swing' ? swingU : 0,
-      cycleArms: w.heldLoad ? undefined : gait?.arms,
+      cycleArms: w.heldLoad || w.combatArmsActive ? undefined : gait?.arms,
       vRef: vp.v, aRef: vp.a,
       comZ, comVZ, latZ: latRef.z, latVz: latRef.vz, latAz: latRef.az,
       momentum: st.momentum, capability: st.capability, weight,
-      ...(st.whole ? {
+      ...(w.combatArmsActive ? { armFree: { l: false, r: false } } : st.whole ? {
         armFree: { l: this.armRoles.l === 'free', r: this.armRoles.r === 'free' },
       } : {}),
       stopRequested: stopIntent,
@@ -2159,6 +2164,7 @@ export class FastWalkEngine {
       pelvisOmegaRef: this.turnMode && turnRef ? turnRef.psiD * turnComYawGate : undefined,
       pelvisAlphaRef: this.turnMode && turnRef ? turnRef.psiDD * turnComYawGate : undefined,
       turnYaw: this.turnMode,
+      yawGains: gait?.yawGains,
       yawMomentCap: turnYawMomentCap !== undefined ? turnYawMomentCap * turnComYawGate : undefined,
       level: momentumLevel,
     });

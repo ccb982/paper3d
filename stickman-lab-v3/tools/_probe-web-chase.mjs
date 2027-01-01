@@ -1,4 +1,4 @@
-// npm run build && node tools/_probe-web-chase.mjs [stuck dash jump hop walk dodge reset random]
+// npm run build && node tools/_probe-web-chase.mjs [range walk hop routeHop low dash farDash dodge jump reset stuck random flash]
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
@@ -10,14 +10,15 @@ const chrome = process.env.WEB_CHROME || [
 ].find(p => existsSync(p));
 if (!chrome) throw Error('请设置 WEB_CHROME');
 const server = process.env.WEB_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 5390, open: false }, logLevel: 'error' });
-const targets = { stuck: [1.7, 0], dash: [5, 0], jump: [0, 14], hop: [4, 0], walk: [-1.7, 0], dodge: [5, 0], reset: [-6, 0], random: null };
+const targets = { range: [100, 0], walk: [-14, 0], hop: [2.3, 0], routeHop: [14, 0], low: [14, 0], dash: [5, 0],
+  dodge: [5, 0], farDash: [22, 0], jump: [55, 0], flash: [55, 0], reset: [-6, 0], stuck: [14, 0], random: null };
 let browser;
 try {
   const url = new URL(process.env.WEB_URL ?? server.resolvedUrls.local[0]);
-  url.searchParams.set('seed', '3009');
+  url.searchParams.set('seed', process.env.CHASE_SEED ?? '3009');
   url.searchParams.set('terrainSeed', '3009');
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, protocolTimeout: 300000,
-    defaultViewport: { width: 960, height: 640 },
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, protocolTimeout: 600000,
+    defaultViewport: { width: 800, height: 600 },
     args: ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding', '--enable-unsafe-swiftshader'] });
   for (const kind of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(targets)) {
@@ -25,134 +26,339 @@ try {
     const errors = [];
     const page = await browser.newPage();
     page.on('pageerror', e => errors.push(e.message));
-    await page.evaluateOnNewDocument((kind, target) => {
-      const original = window.requestAnimationFrame.bind(window);
-      const before = fn => original(now => {
-        if (window.__CHASE_API && window.requestAnimationFrame === before) {
-          window.requestAnimationFrame = original;
-          if (kind === 'hop') {
-            const terrain = window.__TERRAIN_API.map;
-            for (let i = 1; i < 10; i++) for (let j = -2; j <= 2; j++) {
-              const tile = terrain.tileAt((i + 0.5) * terrain.cell, (j + 0.5) * terrain.cell);
-              tile.chunk.heights[tile.index] = 1.2;
+    page.on('console', m => {
+      if (m.type() === 'error' || m.text().includes('Texture marked for update')) errors.push(m.text());
+    });
+    try {
+      await page.evaluateOnNewDocument((kind, target) => {
+        const original = window.requestAnimationFrame.bind(window);
+        const before = fn => original(now => {
+          if (window.__CHASE_API && window.requestAnimationFrame === before) {
+            window.requestAnimationFrame = original;
+            if (target) {
+              const terrain = window.__TERRAIN_API.map;
+              for (let i = -16; i < 170; i++) for (let j = -4; j <= 4; j++) {
+                const tile = terrain.tileAt((i + 0.5) * terrain.cell, (j + 0.5) * terrain.cell);
+                tile.chunk.heights[tile.index] = i < 1 ? 0 : kind === 'hop' ? 0.61 : kind === 'low' ? 0.6
+                  : kind === 'routeHop' && i === 2 ? 0.8 : 0;
+              }
+              window.__ROAM_API.enable(false);
+              window.__ROAM_API.teleport(...target);
+              // 远冲从背后掠过，近冲从侧面飞越。其余测试面朝海猫。
+              if (kind === 'farDash') window.__ROAM_API.lookAt(50, 0);
+              else if (kind !== 'dash') window.__ROAM_API.lookAt(0, 0);
             }
           }
-          if (target) {
-            window.__ROAM_API.enable(false);
-            window.__ROAM_API.teleport(...target);
+          fn(now);
+        });
+        window.requestAnimationFrame = before;
+      }, kind, targets[kind]);
+      if (kind === 'flash') url.searchParams.set('SQC_BROWSER_PROBE', '1');
+      else url.searchParams.delete('SQC_BROWSER_PROBE');
+      await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 90000 });
+      await page.waitForFunction(() => globalThis.__SQC_TERRAIN?.character && globalThis.__CHASE_API?.state().decision,
+        { timeout: 30000 });
+      const report = await page.evaluate(async kind => {
+        const g = globalThis;
+        const state = () => g.__CHASE_API.state(), clock = () => state().clock;
+        const pos = () => g.__SQC_TERRAIN.character;
+        const check = (ok, message) => { if (!ok) throw Error(kind + ' ' + message + ' t=' + clock().toFixed(3)); };
+        const raf = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const until = async (test, seconds) => {
+          const t = clock(), real = performance.now();
+          while (!test()) {
+            if (clock() - t >= seconds || performance.now() - real >= 300000) {
+              check(false, '超时 ' + String(test) + ' ' + JSON.stringify([re()?.phase,state().decision?.type,state().pilot.mode,state().watchdog, pos().clearance]));
+            }
+            await raf();
           }
-        }
-        fn(now);
-      });
-      window.requestAnimationFrame = before;
-    }, kind, targets[kind]);
-    await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 90000 });
-    await page.waitForFunction(() => globalThis.__CHASE_API?.state().decision, { timeout: 90000 });
-    const report = await page.evaluate(async kind => {
-      const g = globalThis;
-      const state = () => g.__CHASE_API.state(), clock = () => state().clock;
-      const pos = () => g.__SQC_TERRAIN.character;
-      const check = (ok, message) => { if (!ok) throw Error(kind + ' ' + message + ' t=' + clock().toFixed(3)); };
-      const raf = () => new Promise(resolve => requestAnimationFrame(resolve));
-      const until = async (test, seconds) => {
-        const t = clock(), real = performance.now();
-        while (!test()) {
-          check(clock() - t < seconds && performance.now() - real < 150000, '超时 ' + String(test));
-          await raf();
-        }
-      };
-      const hp = () => g.__SQC_COMBAT.balls[g.__SQC_COMBAT.balls.length - 1].hp;
-      const dash = () => g.__SQC_DASH_STATE;
-      const re = () => g.__SQC_REASSEMBLE_STATE;
-      const click = selector => document.querySelector(selector).click();
-      const initial = state().decision;
-      check(state().enabled && initial.committed, '默认追击未取招');
-      if (kind === 'stuck') {
-        check(initial.type === 'walk', '未进入行走');
-        // 模拟执行器仍推进时间但脚步没有任何进展。仅修改当前测试页的旧世界。
-        const old = g.__SQC_RISE_WORLD, start = clock() - state().watchdog.seconds;
-        old.advance = () => { old.clock += old.dt; old.steps++; };
-        await until(() => state().watchdog.seconds > 1.2, 2);
-        click('#pb-pause');
-        const frozen = state();
-        await new Promise(r => setTimeout(r, 420));
-        check(clock() === frozen.clock && state().watchdog.seconds === frozen.watchdog.seconds, '暂停仍计时');
-        click('#pb-norm');
-        await until(() => re()?.cause === 'stuck', 5);
-        const elapsed = clock() - start - re().t;
-        check(Math.abs(elapsed - 5) < 0.01, '卡死检测应在 5s 触发');
-        check(old !== g.__SQC_RISE_WORLD && !state().snapshot.pending.length && !state().snapshot.committed, '未清理动作');
-        await until(() => re()?.finished && state().decision?.type === 'walk', 3);
-        return { elapsed, hp: hp(), resumed: true };
-      }
-      if (kind === 'walk') {
-        check(initial.type === 'turn', '背对目标需要转身');
-        await until(() => state().decision?.type === 'attack', 11);
-        check(state().pilot.turns === 1 && state().pilot.walks >= 5 && !re(), '转身或逐步交接失败');
-        return { steps: state().pilot.walks, turns: state().pilot.turns };
-      }
-      if (kind === 'jump' || kind === 'hop') {
-        check(initial.type === kind, '跳跃种类错误');
-        const cd = state().cooldowns[kind] + clock();
-        check(Math.abs(cd - (kind === 'hop' ? 3 : 20)) < 0.06, '冷却起点错误');
-        await until(() => g.__SQC_JUMP_STATE?.phase === 'air', 3);
-        await until(() => state().decision?.type === (kind === 'jump' ? 'dash' : 'attack'), 5);
-        const c = pos();
-        check(kind === 'hop' ? Math.abs(c.supportY - 1.2) < 0.01 : Math.abs(c.z - 8.5) < 0.1, '实际跳跃落点错误');
-        return { cd, y: c.supportY, next: state().decision.type };
-      }
-      if (kind === 'random') {
-        let last = -1;
-        const cast = { dash: [], jump: [], hop: [] };
-        while (clock() < 30) {
-          const q = state().decision;
-          if (q?.committed && q.actionId !== last && cast[q.type]) {
-            const times = cast[q.type];
-            if (times.length) check(clock() - times[times.length - 1] >= ({dash:10,jump:20,hop:3})[q.type] - 0.08, '重复释放过早');
-            last = q.actionId;
-            times.push(clock());
+        };
+        const hp = () => state().playerHp;
+        const dash = () => g.__SQC_DASH_STATE;
+        const re = () => g.__SQC_REASSEMBLE_STATE;
+        const click = selector => document.querySelector(selector).click();
+        const initial = state().decision;
+        check(state().enabled && initial.committed, '默认追击未取招');
+        check(state().config.playerRange < state().attackRange && state().target.speedFactor === 0.5, '射程或限速');
+        if (kind === 'flash') {
+          // 先离开出生点 31m，再调头取剑。逐帧看真正送到画面上的各块护甲，物理重心无法检测渲染错位。
+          await until(() => g.__SQC_JUMP_STATE?.phase === 'air', 3);
+          g.__ROAM_API.teleport(16, 0);
+          await until(() => pos().x > 30 && state().decision?.type !== 'jump', 5);
+          const { actor, plates, camera } = g.__SQC_PROBE.viewer;
+          const sample = () => plates.map(({mesh,skin}) => {
+            const point = mesh.position.clone();
+            if (skin) point.fromArray(skin.segT);
+            return actor.localToWorld(point);
+          }).concat(camera.position.clone());
+          let last = sample(), phase = null, changes = 0, peak = 0, edge = 0;
+          const start = clock();
+          while (clock()-start < 20 && changes < 2) {
+            await raf();
+            const next = sample();
+            const delta = Math.max(...next.map((p,i) => p.distanceTo(last[i])));
+            const current = state().summonPhase;
+            if (!!phase !== !!current) {
+              edge = Math.max(edge, delta);
+              changes++;
+            }
+            if (current || phase) peak = Math.max(peak, delta);
+            phase = current;
+            last = next;
           }
-          check(re()?.cause !== 'stuck' && re()?.cause !== 'fall', '随机追击中意外重组');
-          await raf();
+          check(changes === 2 && state().weapon === 'knife' && Math.cos(pos().yaw)<-0.8, '远处转身取剑没有完成');
+          check(edge < 0.18 && peak < 0.55, '取物闪移 '+JSON.stringify({peak,edge,changes}));
+          return { peak, edge, changes };
         }
-        check(cast.dash.length && cast.hop.length, '随机追击未换招');
-        return { cast, hp: hp() };
-      }
-      check(initial.type === 'dash' && !('to' in initial.action), '冲刺仍有规划落点');
-      if (kind === 'reset') {
-        await until(() => dash()?.t > 1, 2);
-        g.__SQC_START_REASSEMBLE();
-        await until(() => re()?.cause === 'manual', 1);
-        check(!dash() && state().cooldowns.dash > 8 && hp() === 100, '手动重组残留或重置冷却');
-        return { remaining: state().cooldowns.dash };
-      }
-      await until(() => dash()?.t >= 0.35, 1);
-      const t0 = dash().t, real = performance.now();
-      await until(() => dash()?.phase === 'charge', 2);
-      check(state().decision.actionId === initial.actionId && state().snapshot.replanCount >= 2, '刷新覆盖了当前冲刺');
-      await until(() => dash()?.phase === 'approach', 1);
-      const wall = (performance.now() - real) / 1000 + t0;
-      check(wall >= 1.9 && Math.abs(dash().t - 2) < 0.08, '前摇快进');
-      await until(() => dash()?.phase === 'aim', 1.6);
-      const stop = 5 - dash().x;
-      check(Math.abs(stop - 1.95) < 0.07, '未在玩家面前停顿');
-      if (kind === 'dodge') {
-        g.__ROAM_API.teleport(5, 3);
-        await until(() => state().decision?.type === 'hop', 2);
-        check(hp() === 100 && !re() && Math.abs(pos().z) < 0.15, '锁定后仍追踪或误命中');
-        return { stop, wall, hp: hp() };
-      }
-      await until(() => re()?.cause === 'impact', 1);
-      const x = re().targetX;
-      check(x > 4.3 && x < 4.6 && hp() === 68, '撞击位置或伤害错误');
-      g.__ROAM_API.teleport(10, 0);
-      await until(() => state().decision?.type === 'hop', 3);
-      check(state().cooldowns.dash > 5 && hp() === 68, '重组重置血量或冷却');
-      return { stop, wall, impact: x, hp: hp(), cooldowns: state().cooldowns };
-    }, kind);
-    if (errors.length) throw Error(errors.join('\n'));
-    console.log('PASS', kind, JSON.stringify(report));
-    await page.close();
+        if (kind === 'stuck') {
+          await until(() => state().decision?.type === 'walk' && state().watchdog.action === '行走', 7);
+          const old = g.__SQC_RISE_WORLD, start = clock() - state().watchdog.seconds;
+          old.advance = () => { old.clock += old.dt; old.steps++; };
+          await until(() => state().watchdog.seconds > 1.2, 2);
+          click('#pb-pause');
+          const frozen = state();
+          await new Promise(r => setTimeout(r, 420));
+          check(clock() === frozen.clock && state().watchdog.seconds === frozen.watchdog.seconds, '暂停仍计时');
+          click('#pb-norm');
+          await until(() => re()?.cause === 'stuck', 5);
+          const elapsed = clock() - start - re().t;
+          check(Math.abs(elapsed - 5) < 0.01, '卡死检测应在 5s 触发');
+          check(old !== g.__SQC_RISE_WORLD && !state().snapshot.pending.length && !state().snapshot.committed
+            && !state().attack && state().weapon === 'none', '未清理动作和持物');
+          await until(() => state().decision?.committed, 4);
+          check(state().decision.type === 'equip' && re()?.phase !== 'scatter' && re()?.phase !== 'converge',
+            '没有恢复取物 ' + JSON.stringify([state().decision.type, re()?.phase, pos(), state().pilot]));
+          return { elapsed, hp: hp(), resumed: true };
+        }
+        if (kind === 'walk') {
+          check(initial.type === 'walk' && Math.abs(initial.action.stepYaw)===0.25, '背对目标应采用弧线步');
+          let lateral = 0;
+          await until(()=>{
+            check(!g.__SQC_JUMP_STATE && !state().cooldowns.hop && !state().cooldowns.jump, '掉头不应离地');
+            lateral = Math.max(lateral, Math.abs(pos().z));
+            return state().summonPhase==='crouch';
+          }, 15);
+          const facing = pos().yaw, steps = state().pilot.walks;
+          check(Math.cos(facing) < -0.8 && lateral>0.5 && steps>=9 && state().pilot.turnSteps>=9, '未走出弧线掉头');
+          const h = state().torsoHp;
+          check(g.__ROAM_API.fire() && state().torsoHp === h-10, '玩家射程内不能攻击');
+          await until(() => state().pilot.walks >= steps+8 && pos().x < -0.35, 14);
+          check(state().torsoHp === h-10 && !re() && Math.cos(pos().yaw)<-0.9, '取剑重置了朝向、站位或血量');
+          return { steps: state().pilot.walks, turnSteps: state().pilot.turnSteps, lateral, facing, torsoHp: h-10 };
+        }
+        if (kind === 'routeHop') {
+          const cell = g.__TERRAIN_API.map.cell;
+          const path = state().snapshot.pending.map(o=>o.action.kind).reverse();
+          const k = path.indexOf('hop');
+          check(initial.type==='equip' && k>1 && path[k-1]==='walk' && path[k+1]==='walk', '缺少预排的小跳 '+path);
+          await until(()=>state().attack==='swordWave' && state().decision.type==='walk', 7);
+          const lines = state().pathSegments;
+          check(lines>=48 && state().cooldowns.hop===0, '未显示越障路径或提前消耗冷却');
+          await until(()=>state().decision?.type==='hop',24);
+          const {action,actionId}=state().decision, steps=state().pilot.walks;
+          check(steps>=5 && action.from.x<cell*2 && action.from.x>cell*2-1.8
+            && action.to.x>cell*3+0.27 && action.distance<=5 && action.to.y===0, '跨障位置 '+JSON.stringify(action));
+          check(state().cooldowns.hop>4.8 && state().weapon==='knife','起跳冷却或持剑错误');
+          await until(()=>g.__SQC_JUMP_STATE?.phase==='air',2);
+          check(state().decision.actionId===actionId && g.__SQC_HELD_PROP?.visible,'空中丢剑或改招');
+          await until(()=>state().pilot.walks>=steps+3 && state().attack==='swordWave',10);
+          check(state().weapon==='knife' && !state().discarded && !re() && state().snapshot.failures===0
+            && pos().x>cell*3+0.3 && pos().supportY===0, '落地未持剑续走');
+          return {steps, from:action.from, to:action.to, lines, resumed:state().pilot.walks};
+        }
+        if (kind === 'jump' || kind === 'hop') {
+          check(initial.type === kind, '跳跃种类错误');
+          const cd = state().cooldowns[kind] + clock();
+          check(Math.abs(cd - (kind === 'hop' ? 5 : 60)) < 0.06, '冷却起点错误');
+          await until(() => g.__SQC_JUMP_STATE?.phase === 'air', 3);
+          const windup = g.__SQC_JUMP_STATE.windup;
+          await until(() => state().decision?.type === (kind === 'jump' ? 'dash' : 'attack'), 6);
+          const c = pos();
+          check(kind === 'hop' ? Math.abs(c.supportY - 0.61) < 0.01 && c.x < 5
+            : Math.abs(55 - c.x - 24) < 0.15, '实际跳跃落点错误');
+          return { cd, windup, y: c.supportY, x: c.x, next: state().decision.type };
+        }
+        if (kind === 'range' || kind === 'low' || kind === 'random') {
+          let firstDash = null;
+          if (kind === 'range') {
+            check(initial.type === 'jump' && !state().canPlayerFire && !g.__ROAM_API.fire(), '百米开场或玩家射程错误');
+            // 先真实消耗移动技能，进入冲撞锁向后横移躲开，随后保持在海猫百米射程内。
+            const jumpStart = clock() + state().cooldowns.jump - 60;
+            check(Math.abs(jumpStart)<0.05, '大跳起手时未设置冷却');
+            await until(() => dash()?.phase === 'crouch', 8);
+            firstDash = clock() - dash().t;
+            await until(() => dash()?.phase === 'aim', 10);
+            g.__ROAM_API.teleport(100, 3);
+            await until(() => dash()?.phase === 'brake', 2);
+            g.__ROAM_API.teleport(dash().x + 99.95, 0);
+            check(hp() === 100 && Math.abs(clock()+state().cooldowns.dash-firstDash-30)<0.01
+              && Math.abs(clock()+state().cooldowns.jump-jumpStart-60)<0.01, '长距离冲刺与大跳没有独立计时');
+          }
+          const equips = [], attacks = [], stages = [], health = [hp()];
+          const uses = { dash: [], jump: [], hop: [] };
+          // 百米场景在首轮冲刺刹车时开始采样，冷却从起手算。
+          let lastId = kind === 'range' ? state().decision.actionId : -1, prev = null, throws = 0, discarded = false, lines = 0, carry = false;
+          let lastWalks = 0, closed = 0, waves = 0, firedInMotion = 0, liftAt = null;
+          let damage = 0, ranged = 0, lastRe = null, liftStarted = null;
+          const errors = [];
+          const startedAt = performance.now(), startClock = clock();
+          while (true) {
+            const s = state(), order = s.decision, a = g.__SQC_COMBAT?.active;
+            check(performance.now()-startedAt < 360000, '仿真没有推进');
+            if (re() && !re().finished && lastRe !== re().cause) {
+              lastRe = re().cause;
+              if (lastRe !== 'impact') errors.push(lastRe+'@'+s.clock.toFixed(2));
+            }
+            if (re()?.finished) lastRe = null;
+            lines = Math.max(lines,s.pathSegments);
+            if (s.pilot.walks > lastWalks) closed += s.pilot.walks - lastWalks;
+            lastWalks = s.pilot.walks;
+            if (s.discarded) discarded = true;
+            if (order?.committed && order.actionId !== lastId) {
+              lastId = order.actionId;
+              if (uses[order.type]) {
+                const times = uses[order.type];
+                const cd = { dash:30, jump:60, hop:5 }[order.type];
+                if (times.length) check(s.clock-times.at(-1) >= cd-0.1,'重复释放过早 '+JSON.stringify(uses));
+                times.push(+s.clock.toFixed(2));
+              }
+              if (order.type === 'equip') {
+                equips.push(order.action.weapon);
+                stages.push([]);
+              }
+            }
+            if (s.summonPhase) {
+              check(!a && s.weapon === 'none', '未取完就攻击或声明已持物');
+              const seq = stages.at(-1);
+              if (seq.at(-1) !== s.summonPhase) seq.push(s.summonPhase);
+              if (['brace','crouch'].includes(s.summonPhase)) check(!g.__SQC_HELD_PROP?.visible,'蹲下前武器已显形');
+            }
+            if (!a && s.weapon === 'knife' && order?.type === 'walk') carry = true;
+            if (a && prev !== a.kind) {
+              attacks.push(a.kind);
+              if (a.kind === 'swordWave' || a.kind === 'bombThrow') {
+                const prop = a.kind === 'swordWave' ? 'knife' : 'bomb';
+                check(s.weapon === prop && g.__SQC_HELD_PROP?.visible && g.__SQC_HELD_PROP?.load > 0, '出招前未持物');
+                check(g.__SQC_SUMMON_STATE?.finished && g.__SQC_SUMMON_STATE.kind === prop,'未实际取物');
+                if (a.kind === 'swordWave') {
+                  waves++;
+                  if (order?.type === 'walk') firedInMotion++;
+                } else throws++;
+              }
+            }
+            prev = a?.kind;
+            if (a?.kind === 'bombThrow' && a.released) check(s.weapon === 'none' && !g.__SQC_HELD_PROP,'投出后仍持有炸弹');
+            if (s.playerHp !== health.at(-1)) {
+              const loss = health.at(-1)-s.playerHp;
+              if (loss > 0) {
+                damage += loss;
+                if (['剑气','炸弹'].some(k => g.__SQC_COMBAT.lastHit.includes(k))) ranged += loss;
+              }
+              health.push(s.playerHp);
+            }
+            if (kind === 'low' && pos().supportY > 0 && liftAt === null) {
+              const c = pos(), edge = g.__TERRAIN_API.map.cell;
+              check(c.supportY <= 0.6 && c.x > edge,'台阶抬升错误');
+              liftStarted ??= s.clock;
+              if (Math.abs(c.supportY-0.6)<0.001) {
+                check(s.clock - liftStarted > 0.1, '台阶在一帧内瞬移');
+                liftAt = c.x;
+              }
+            }
+            if (kind === 'range' && health.includes(0) && equips.length >= 3) break;
+            if (kind === 'low' && liftAt !== null) break;
+            if (s.clock - startClock >= (kind === 'random' ? 65 : 42)) break;
+            await raf();
+          }
+          check(!errors.length, '非预期重组 '+errors);
+          check(lines > 2 && closed >= 5 && firedInMotion && carry,'未画出路线或未持剑走步');
+          if (kind === 'random') {
+            check(closed >= 40 && firedInMotion >= 4, '实战连续走步不足 '+JSON.stringify({closed, firedInMotion, attacks, uses}));
+            check(waves >= 2 && throws > 0 && ranged > damage/2,'主要伤害来源异常 '+ranged+'/'+damage);
+          } else if (kind === 'low') {
+            check(!uses.jump.length && !uses.hop.length && !uses.dash.length, '低台阶滥用技能');
+          }
+          if (kind === 'low') check(liftAt !== null,'未走上台阶');
+          if (kind === 'range') {
+            check(!uses.jump.length && !uses.hop.length && uses.dash.every(t => t-firstDash >= 30-0.1),
+              '百米追击过早重复释放 '+JSON.stringify({firstDash,uses,attacks,health,equips}));
+            check(equips.slice(0,3).join() === 'knife,bomb,knife' && discarded,'持剑或换武器顺序错误');
+            check(attacks.slice(0,4).join() === 'swordWave,swordWave,bombThrow,swordWave','攻击顺序错误 '+attacks);
+            check(stages.slice(0,3).every(seq => seq.filter(x => x !== 'brace').join() === 'crouch,conjure,grab,rise,settle'), '取物阶段缺失 '+JSON.stringify(stages));
+            check(health.slice(0,5).join() === '100,78,56,8,0','百米伤害未生效 '+health);
+          }
+          return { equips, attacks, health, closed, lines, firedInMotion, uses, liftAt, ranged, damage };
+        }
+        check(initial.type === 'dash' && !('to' in initial.action), '冲刺仍有规划落点');
+        if (kind === 'reset') {
+          await until(() => dash()?.t > 1, 2);
+          g.__SQC_START_REASSEMBLE();
+          await until(() => re()?.cause === 'manual' && !!g.__SQC_COMBAT, 1);
+          check(!dash() && state().cooldowns.dash > 28 && hp() === 100, '手动重组残留或重置冷却');
+          check(re().phase==='scatter', '未先飞散');
+          const startYaw = re().yaw;
+          g.__ROAM_API.teleport(0,-14);
+          await until(()=>re().phase==='converge', 1);
+          const turn = re().turn, yaw = re().yaw;
+          check(Math.abs(turn)>1 && Math.abs(startYaw+turn-yaw)<1e-6 && Math.sin(yaw)>0.99, '汇聚没有按最新位置转身');
+          await until(()=>state().decision?.committed, 2);
+          check(state().decision.type==='equip' && !g.__SQC_JUMP_STATE && Math.sin(pos().yaw)>0.98
+            && Math.abs(clock()+state().cooldowns.dash-30)<0.05, '重组后朝向或技能计时错误');
+          return { remaining: state().cooldowns.dash, startYaw, turn, yaw };
+        }
+        await until(() => dash()?.t >= 0.35, 1);
+        const t0 = dash().t, real = performance.now();
+        await until(() => dash()?.phase === 'charge', 2);
+        check(state().decision.actionId === initial.actionId && state().snapshot.replanCount >= 2, '刷新覆盖了当前冲刺');
+        await until(() => dash()?.phase === 'approach', 1);
+        const wall = (performance.now() - real) / 1000 + t0;
+        check(wall >= 1.9 && Math.abs(dash().t - 2) < 0.09, '前摇快进');
+        const windup = dash().t;
+        const xPlayer = kind === 'farDash' ? 22 : 5;
+        let overhead = Infinity, peak = 0, bank = 0, showStart = null;
+        await until(() => {
+          const m = dash();
+          check(!!m && !m.attacking && hp()===100 && !re(), '飞越阶段提前撞击');
+          const d = Math.hypot(m.x-xPlayer,m.z);
+          if (d<overhead) {
+            overhead = d;
+            if (d<0.25) check(m.hover>3.9 && pos().clearance>4, '没有实际从头顶飞过');
+          }
+          peak=Math.max(peak,m.hover);
+          bank=Math.max(bank, Math.abs(m.roll));
+          if (m.stage==='show') showStart??=clock();
+          return m.phase==='aim';
+        }, 6);
+        const offsetX=dash().x-xPlayer, offsetZ=dash().z;
+        const stop = Math.hypot(offsetX,offsetZ);
+        const facing = state().target.facing;
+        check(overhead<0.26 && peak>4 && bank>0.02, '未飞越头顶或缺少弧度 '+JSON.stringify({overhead,peak,bank}));
+        check(Math.abs(stop-4)<0.07 && (offsetX*Math.sin(facing)+offsetZ*Math.cos(facing))/stop>0.99, '未停在玩家视野正前方');
+        check(dash().visibleTime>=0.349 && showStart!==null && clock()-showStart>=0.27 && dash().warning.locked, '未给足可视预警');
+        const lockTime = clock()-dash().phaseT;
+        if (kind === 'dodge') {
+          g.__ROAM_API.teleport(5, 3);
+          await until(() => state().decision?.type !== 'dash', 3);
+          check(hp() === 100 && !re() && Math.abs(pos().z) < 0.15, '锁定后仍追踪或误命中');
+          return { stop, wall, windup, hp: hp() };
+        }
+        await until(()=>dash()?.phase==='strike', 1);
+        check(clock()-lockTime >= 0.645 && hp()===100 && !re(), '锁定后没有足够反应时间');
+        await until(() => re()?.cause === 'impact', 1);
+        const x = re().targetX;
+        const impact = Math.hypot(xPlayer-x,re().targetZ);
+        check(impact<0.7 && impact>0.4 && hp()===68, '撞击位置或伤害错误');
+        g.__ROAM_API.teleport(x+14, 0);
+        await until(() => state().decision?.type === 'equip', 3);
+        check(Math.abs(clock()+state().cooldowns.dash-30)<0.05 && hp() === 68, '重组重置血量或冷却');
+        return { stop, wall, windup, overhead, peak, bank, offsetX, offsetZ, impact, hp: hp(), cooldowns: state().cooldowns };
+      }, kind);
+      if (errors.length) throw Error(errors.join('\n'));
+      console.log('PASS', kind, JSON.stringify(report));
+    } catch (e) {
+      console.error('FAIL', kind, e.message, errors.join('\n'));
+      process.exitCode = 1;
+    } finally { await page.close(); }
   }
 } finally {
   await browser?.close();

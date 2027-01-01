@@ -10,6 +10,9 @@ type XZ = { x: number; z: number };
 export interface DashHost {
   player(): DashPlayer | null;
   clear(from: XZ, next: XZ): boolean;
+  floor(p: XZ): number;
+  baseY(): number;
+  canSee(boss: XZ, player: XZ): boolean;
   travel(position: XZ, attacking: boolean): boolean;
 }
 
@@ -37,9 +40,10 @@ export class DashAttack {
     if (this.finished) return;
     const m = this.motion, w = this.world;
     if (this.pose) {
-      m.step(w.dt, this.host.player(), this.host.clear);
+      const attacking = m.attacking;
+      m.step(w.dt, this.host.player(), this.host.clear, this.host.canSee, this.host.floor, this.host.baseY());
       this.pose.step(m);
-      if (this.host.travel(m, m.attacking)) {
+      if (this.host.travel(m, attacking)) {
         this.end = 'impact';
       } else if (m.phase === 'settle') {
         this.pose.land(m.x, m.z, m.yaw);
@@ -64,7 +68,8 @@ export class DashAttack {
     const m = this.motion;
     (globalThis as { __SQC_DASH_STATE?: unknown }).__SQC_DASH_STATE = {
       directed: true, phase: m.phase, t: m.elapsed, phaseT: m.time, windup: DASH.windup,
-      x: m.x, z: m.z, yaw: m.yaw, dashV: m.speed, hover: m.lift, load: m.load,
+      x: m.x, z: m.z, yaw: m.yaw, dashV: m.speed, hover: m.lift, load: m.load, visibleTime: m.visibleTime, attacking: m.attacking,
+      stage: m.stage, roll: m.roll, pitch: m.pitch, travelled: m.travelled,
       finished: this.finished ? 1 : 0, endReason: this.end, warning: m.warning,
     };
   }

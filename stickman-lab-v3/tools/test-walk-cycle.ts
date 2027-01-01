@@ -171,7 +171,11 @@ function settle(c: WalkCycle, end: ReturnType<typeof boundary>, time: number, ya
   assert.ok(c.open(0, 'l', true));
   const start = boundary('l', 0, 0, 0);
   const prep = c.load(start, false)!;
-  near(prep.sample(prep.loadTime).xcomRef.z, start.center.z * row.restartInset);
+  assert.ok(Math.abs(start.center.z * row.restartInset) > row.startStop.restartMax);
+  near(prep.sample(prep.loadTime).xcomRef.z, -row.startStop.restartMax);
+  const loadedPrep = c.load(start, false, true)!;
+  near(loadedPrep.sample(loadedPrep.loadTime).xcomRef.z, -row.startStop.carryRestartMax);
+  assert.ok(row.startStop.carryRestartMax > row.startStop.restartMax);
   const first = c.swing(start, 0, 0)!;
   assert.equal(c.row, lookup('l', -.25));
   near(first.plan.duration!, row.swingTime);
@@ -183,6 +187,8 @@ function settle(c: WalkCycle, end: ReturnType<typeof boundary>, time: number, ya
   const goal = load.sample(load.loadTime).xcomRef;
   near(goal.x, first.target.x + row.restartInset * (end.center.x - first.target.x));
   near(goal.z, first.target.z + row.restartInset * (end.center.z - first.target.z));
+  const loaded = c.load(end, false, true)!;
+  assert.deepEqual(loaded.sample(loaded.loadTime).xcomRef, goal, '负载内收不应延续至第一次接重');
   assert.deepEqual(reads, [0]);
   settle(c, end, 2);
   assert.ok(c.open(1, 'r', true));

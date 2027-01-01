@@ -24,7 +24,7 @@ export interface MoveAction {
   reason: string;
   /** 跳跃动作前置：必须先完成两次蹲起（蹲下→起立 ×2）。 */
   squats?: number;
-  /** 走/冲刺段：地面高差 ≤0.5m，高度随地形自动抬升；跳跃段为 false。 */
+  /** 走/冲刺段：地面高差 ≤stepHeight，高度随地形自动抬升；跳跃段为 false。 */
   followTerrain?: boolean;
 }
 
@@ -105,7 +105,7 @@ function clearActions(
     if (dash && isLast && dist < 4.5) {
       actions.push({ kind: 'walk', from: prev, to, distance: dist, reason: '步行收尾（高度自动抬升）', followTerrain: true });
     } else if (dash) {
-      actions.push({ kind: 'dash', from: prev, to, distance: dist, reason: '远距离开阔直线冲刺（≤0.5m 高差自动抬升）', followTerrain: true });
+      actions.push({ kind: 'dash', from: prev, to, distance: dist, reason: `远距离开阔直线冲刺（≤${terrain.stepHeight}m 高差自动抬升）`, followTerrain: true });
     } else {
       actions.push({ kind: 'walk', from: prev, to, distance: dist, reason: total > 8 ? '冲刺后步行衔接（高度自动抬升）' : '近距离步行（高度自动抬升）', followTerrain: true });
     }
@@ -230,7 +230,7 @@ export function planRoute(terrain: RouteTerrain, startPos: { x: number; z: numbe
       occluded, directBlocked: false, usedJump: false, usedDash: actions.some(a => a.kind === 'dash'), detour: false,
     };
   }
-  // 直线被 >0.5m 高差阻断：允许跳跃时直接跳上/跃过地块，再对剩余清晰路段做冲刺/步行。
+  // 直线被超限高差阻断：允许跳跃时直接跳上/跃过地块，再对剩余清晰路段做冲刺/步行。
   if (jumpAllowed) {
     let landing = goal;
     for (let u = 0.12; u < 0.98; u += 0.015) {
@@ -281,7 +281,7 @@ export function planRoute(terrain: RouteTerrain, startPos: { x: number; z: numbe
       const to = simp[k]!;
       const dist = Math.hypot(to.x - prev.x, to.z - prev.z);
       if (dist < 0.25) continue;
-      actions.push({ kind: 'walk', from: prev, to, distance: dist, reason: '绕行 ≤0.5m 高差可走地形（高度自动抬升）', followTerrain: true });
+      actions.push({ kind: 'walk', from: prev, to, distance: dist, reason: `绕行 ≤${terrain.stepHeight}m 高差可走地形（高度自动抬升）`, followTerrain: true });
       prev = to;
     }
     const endOk = Math.hypot(prev.x - goal.x, prev.z - goal.z) < 0.45;

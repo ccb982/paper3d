@@ -10,6 +10,8 @@ interface PoseFrame {
   x: number; z: number; yaw: number; elapsed: number;
   lift: number; load: number; thrust: number;
   swing?: number;
+  roll?: number;
+  pitch?: number;
 }
 
 const zero = { x: 0, y: 0, z: 0 };
@@ -92,9 +94,15 @@ export class HoverPose {
     // 双肘向两侧打开，转动前臂，双手像握住横把，掌心 +X 朝下，指根 -Y 朝前下方。
     const grip = Math.min(1, s * 1.28);
     const entry = Math.min(1, m.elapsed / 0.18);
+    // 持剑小跳沿用起手时的双手握姿。两侧绕同一肩轴抬起，避免空手摆臂把剑柄拉开。
+    const guard = this.world.heldLoad?.kind === 'knife' ? pitch(0.18 * s) : null;
     for (const [i, part] of this.parts.entries()) {
       const key = part.key;
       const side = key.endsWith('_l') ? 1 : -1;
+      if (guard && (key.startsWith('arm_') || key.startsWith('hand_') || key.startsWith('palm_'))) {
+        this.pose[i]!.q = qMul(guard, part.entry);
+        continue;
+      }
       let angle = 0;
       if (key === 'torso') angle = pelvis;
       else if (key === 'spine2') angle = -0.07 + 0.36 * (upper + 0.052);
@@ -149,7 +157,11 @@ export class HoverPose {
     const ox = m.swing === undefined ? mx / mass : 0.5 * (left.x + right.x);
     const oz = m.swing === undefined ? mz / mass : 0.5 * (left.z + right.z);
     const y = m.lift + sk.bodies[this.foot]!.cy - Math.min(left.y, right.y);
-    const yaw = rotateY(m.yaw);
+    let yaw = rotateY(m.yaw);
+    if (m.roll || m.pitch) {
+      // 随轨迹倾侧和俯仰，骨盆与其余刚体一起转动，局部深蹲、双手握把姿势保持不变。
+      yaw = qMul(yaw, qMul(qAxisAngle(1, 0, 0, m.roll ?? 0), pitch(m.pitch ?? 0)));
+    }
     body.allBodies.forEach((rb, i) => {
       const { p, q } = this.pose[i]!;
       const r = rotate(yaw, { x: p.x - ox, y: p.y, z: p.z - oz });

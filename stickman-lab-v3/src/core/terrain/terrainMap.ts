@@ -2,6 +2,8 @@ import { vnoise } from './terrainNoise';
 
 /** v3 移动收敛地形：2m 格解析高度场（移植自游戏地形查询/遮挡/通行口径）。 */
 export const TERRAIN_CELL = 2;
+/** 世界米制，等于阈值也允许直接步行。 */
+export const WALKABLE_STEP_HEIGHT = 0.6;
 export type TerrainKind = 'flat' | 'slope' | 'plateau' | 'cliff';
 export interface TerrainSample { x: number; z: number; h: number; slope: number; kind: TerrainKind; }
 export interface TerrainPoint { x: number; y: number; z: number; }
@@ -26,7 +28,7 @@ export class TerrainMap {
   constructor(opts: TerrainMapOptions = {}) {
     this.seed = opts.seed ?? 3009;
     this.extent = opts.extent ?? 96;
-    this.stepHeight = opts.stepHeight ?? 0.5;
+    this.stepHeight = opts.stepHeight ?? WALKABLE_STEP_HEIGHT;
   }
 
   /** 解析高度场：原点平地 → 起伏丘陵 → 陡脊(x≈11) → 缓坡高原(21,12) → 急岩(-9,11) → 洼地(17,-10)。 */
@@ -86,7 +88,7 @@ export class TerrainMap {
   }
 
   /**
-   * 地块规则：局部高差 > stepHeight(0.5m) 视为台阶/地块，需要跳跃；≤0.5m 当平地可走/冲刺，
+   * 地块规则：局部高差 > stepHeight 视为台阶/地块，需要跳跃；其余当平地可走/冲刺，
    * 行走时高度按地面自动抬升（不再用坡度连续性否决缓坡）。
    */
   segmentBlocked(a: { x: number; z: number }, b: { x: number; z: number }): {
@@ -104,10 +106,10 @@ export class TerrainMap {
       const h = this.heightAt(x, z);
       const rise = h - prev;
       maxRise = Math.max(maxRise, rise); maxDrop = Math.max(maxDrop, -rise);
-      if (rise > this.stepHeight + 1e-4) {
+      if (rise > this.stepHeight + 1e-6) {
         return { blocked: true, needJump: true, maxRise, maxDrop, at: { x, z, h }, blockedDir: 'up' };
       }
-      if (-rise > this.stepHeight + 1e-4) {
+      if (-rise > this.stepHeight + 1e-6) {
         return { blocked: true, needJump: true, maxRise, maxDrop, at: { x, z, h }, blockedDir: 'down' };
       }
       prev = h;

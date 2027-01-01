@@ -1,176 +1,481 @@
-import type { RouteTerrain } from '../src/core/movement/routePlanner';
-import type { ChaseConfig, TargetSnapshot } from '../src/core/chase/chaseTypes';
-import { DEFAULT_CHASE_CONFIG } from '../src/core/chase/chaseTypes';
-import { planChaseRoute } from '../src/core/chase/chasePlanner';
+// node tools/run.mjs _probe-chase
+import assert from 'node:assert/strict';
 import { ChaseDirector } from '../src/core/chase/chaseDirector';
+import { HaimaoPilot, type PilotHost } from '../src/core/chase/haimaoPilot';
+import { DEFAULT_CHASE_CONFIG as cfg, type ChaseCapabilities, type ChaseInput } from '../src/core/chase/chaseTypes';
+import { preferredRanged, rangedIntercept } from '../src/core/chase/ranged';
+import { GroundSupport, needsJump, pointAt } from '../src/core/chase/groundSupport';
+import { DashMotion, DASH } from '../src/core/chase/dashMotion';
+import { SkillCooldowns, dashEta } from '../src/core/chase/skills';
+import { ActionWatchdog } from '../src/core/chase/actionWatchdog';
 import { ChunkTerrain } from '../src/core/terrain/terrainChunks';
-import { planRoute } from '../src/core/movement/routePlanner';
+import { RoamingPlayer } from '../src/core/movement/roamingPlayer';
+import { CombatArena, ATTACK_SPECS, type CombatWeapon } from '../src/core/combat/combatArena';
+import { CombatDirector, type CombatHost } from '../src/core/combat/combatDirector';
+import { FrameClock } from '../src/frameClock';
 
-class FlatTerrain implements RouteTerrain {
-  readonly cell = 1.3333; readonly stepHeight = 0.5;
-  constructor(private readonly platform: { x0: number; x1: number; h: number } | null = null) {}
-  heightAt(x: number, _z: number): number { if (this.platform && x >= this.platform.x0 && x <= this.platform.x1) return this.platform.h; return 0; }
-  kindAt(x: number, _z: number) { if (this.platform && x >= this.platform.x0 && x <= this.platform.x1) return 'plateau' as const; return 'flat' as const; }
-  lineOfSight(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) {
-    for (let i = 1; i < 20; i++) { const u = i / 20; if (this.heightAt(a.x + (b.x - a.x) * u, a.z + (b.z - a.z) * u) + 0.05 > a.y + (b.y - a.y) * u) return { visible: false }; }
-    return { visible: true };
+const origin = { x: 0, y: 0, z: 0, yaw: 0 };
+function terrain(height = 0, first = 1, end = 130) {
+  const map = new ChunkTerrain({ seed: 3009, worldScale: 0.25 });
+  // 保留真实的穿格、视线与高度逻辑，只替换本次试验用的地块高度。
+  for (let i = -6; i < 130; i++) for (let j = -4; j <= 4; j++) {
+    const t = map.tileAt(i + 0.5, j + 0.5);
+    t.chunk.heights[t.index] = i >= first && i < end ? height : 0;
   }
-  segmentBlocked(a: { x: number; z: number }, b: { x: number; z: number }) {
-    const dist = Math.hypot(b.x - a.x, b.z - a.z); const n = Math.max(1, Math.ceil(dist / 0.1));
-    let prev = this.heightAt(a.x, a.z); let mr = 0, md = 0;
-    for (let i = 1; i <= n; i++) { const u = i / n; const h = this.heightAt(a.x + (b.x - a.x) * u, a.z + (b.z - a.z) * u); const r = h - prev; mr = Math.max(mr, r); md = Math.max(md, -r); if (r > this.stepHeight + 1e-4) return { blocked: true, needJump: true, maxRise: mr, maxDrop: md, at: { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, h }, blockedDir: 'up' as const }; if (-r > this.stepHeight + 1e-4) return { blocked: true, needJump: true, maxRise: mr, maxDrop: md, at: { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, h }, blockedDir: 'down' as const }; prev = h; }
-    return { blocked: false, needJump: false, maxRise: mr, maxDrop: md };
+  return map;
+}
+const flat = terrain();
+const caps = (weapon: CombatWeapon = 'none', ready = true): ChaseCapabilities => ({
+  canAttack: true, canHop: true, canJump: true, canTurn: true, canDash: true,
+  weaponReach: weapon === 'knife' ? 1.55 : weapon === 'bomb' ? 0 : 1.05,
+  ranged: { preferred: 'swordWave', weapon, ready },
+});
+function input(x: number, map = flat, weapon: CombatWeapon = 'none', ready = true): ChaseInput {
+  return { robot: { ...origin }, caps: caps(weapon, ready),
+    target: { x, z: 0, groundY: map.heightAt(x, 0), vx: 0, vz: 0, speed: 0, alive: true } };
+}
+const weaponsOnly = (x: number, weapon: CombatWeapon = 'none', ready = true) => {
+  const i = input(x,flat,weapon,ready);
+  i.caps.canDash = i.caps.canJump = false;
+  return i;
+};
+const first = (i: ChaseInput, map = flat) => new ChaseDirector(map).update(0, i).action;
+const close = (x: number, y: number, margin = 1e-6) => assert.ok(Math.abs(x-y) < margin, x + ' vs ' + y);
+
+assert.equal(preferredRanged('knife', 2, 8, 12, cfg), 'swordWave');
+assert.equal(preferredRanged('knife', 5, cfg.swordWalkSteps-1, 14, cfg), 'swordWave');
+assert.equal(preferredRanged('knife', 4, cfg.swordWalkSteps, 14, cfg), 'bombThrow');
+assert.equal(preferredRanged('knife', 2, 8, 60, cfg), 'bombThrow');
+assert.equal(flat.cell, 1);
+assert.equal(flat.stepHeight, 0.6);
+// 台阶拐角处前进方向的误差略小于半格转角。直步擦边时应查另一条可走的弧线。
+{
+  const map = new ChunkTerrain({ seed: 152, worldScale: 1/3 });
+  const robot = { ...pointAt(map, -10.596983, 23.823436), yaw: -3.060324 };
+  const b = pointAt(map, -13.782195, 23.832338);
+  const a = first({ robot, target: { ...b, groundY: b.y, vx: 0, vz: 0, speed: 0 },
+    caps: { canAttack: false, canTurn: true, canHop: true, canDash: false, canJump: false, weaponReach: 1.55 } }, map);
+  assert.ok(a?.kind==='walk' && a.stepYaw===-0.25 && !needsJump(map,robot,a.to));
+}
+for (const height of [0.59, 0.6, 0.61, 1.2]) {
+  const map = terrain(height);
+  const i = input(2.4, map);
+  const direct = needsJump(map, origin, pointAt(map, 2.4, 0));
+  assert.equal(direct, height > 0.6);
+  const a = first(i, map);
+  if (direct) {
+    assert.ok(a?.kind === 'hop' && a.distance <= 5 && a.to.x >= 1.28);
+    close(a.to.y, height);
+    assert.equal(first(input(14, map), map)?.kind, 'hop');
+  } else {
+    assert.equal(a?.kind, 'equip');
+    assert.equal(first(input(2.4, map, 'knife'), map)?.kind, 'walk');
   }
 }
-const cfg: ChaseConfig = { ...DEFAULT_CHASE_CONFIG, farJumpDist: 8, dashMin: 2.5, dashMax: 8, attackLead: 0.2 };
-let pass = 0, fail = 0;
-const ok = (name: string, cond: boolean, data?: unknown) => { if (cond) { pass++; console.log('PASS', name); } else { fail++; console.log('FAIL', name, JSON.stringify(data)); } };
-const caps = { canJump: true, canDash: true };
-const T = (x: number, z = 0, vx = 0, vz = 0): TargetSnapshot => ({ x, z, groundY: 0, vx, vz, speed: Math.hypot(vx, vz), alive: true });
-const flat = new FlatTerrain();
-
-// ---- planner priorities ----
 {
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 18, z: 0 }, T(18), cfg, caps, 'jump');
-  ok('far 18m clear -> first jump JUMP_FAR to stand-off + follow dash', r.actions[0]?.kind === 'jump' && r.actions[0]?.reason === 'JUMP_FAR' && r.actions[0]?.squats === 2 && r.actions[0]?.distance === 12.5 && r.actions[1]?.kind === 'dash' && r.actions[1]?.distance === 5.5, r.actions);
+  const map = terrain(0.8, 1, 2);
+  const a = first(input(4, map), map);
+  assert.ok(a?.kind === 'hop' && a.to.x > 2.27 && a.to.y === 0);
+  const i = input(4, map);
+  i.caps.canHop = false;
+  assert.notEqual(first(i, map)?.kind, 'hop');
+  const distant = terrain(1.2, 4, 5);
+  assert.notEqual(first(input(17, distant), distant)?.kind, 'hop');
 }
 {
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 5, z: 0 }, T(5), cfg, caps, 'dash');
-  ok('mid 5m clear -> DASH_MID', r.actions.length === 1 && r.actions[0]?.kind === 'dash' && r.actions[0]?.reason === 'DASH_MID', r.actions);
-}
-{
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 1.5, z: 0 }, T(1.5), cfg, caps, 'walk');
-  ok('near 1.5m -> WALK_NEAR', r.actions.length === 1 && r.actions[0]?.kind === 'walk' && r.actions[0]?.reason === 'WALK_NEAR', r.actions);
-}
-{
-  const plat = new FlatTerrain({ x0: 1.5, x1: 4.5, h: 1.5 });
-  const r = planChaseRoute(plat, { x: 0, z: 0 }, { x: 3, z: 0 }, T(3), cfg, caps, 'jump');
-  ok('3m with +1.5m platform -> JUMP_HEIGHT_UP landing on top', r.actions[0]?.kind === 'jump' && r.actions[0]?.reason === 'JUMP_HEIGHT_UP' && r.actions[0]?.squats === 2 && Math.abs(r.actions[0]!.to.y - 1.5) < 1e-6, r.actions);
-}
-{
-  const plat = new FlatTerrain({ x0: 1.5, x1: 4.5, h: 1.5 });
-  const r = planChaseRoute(plat, { x: 0, z: 0 }, { x: 3, z: 0 }, T(3), cfg, { canJump: false, canDash: true }, 'detour');
-  ok('blocked + canJump=false -> DETOUR walk or explicit reject', r.rejectReason === 'blocked_no_route' || (r.actions.length > 0 && r.actions.every(a => a.kind === 'walk') && r.actions[0]?.reason === 'DETOUR'), { actions: r.actions, reject: r.rejectReason });
-}
-{
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 18, z: 0 }, T(18), cfg, { canJump: false, canDash: true }, 'dash');
-  ok('far clear + canJump=false -> fallback DASH', r.actions[0]?.kind === 'dash', r.actions);
-}
-{
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 8.2, z: 0 }, T(8.2), cfg, caps, 'jump');
-  ok('just over far threshold 8.2m -> JUMP_FAR', r.actions[0]?.reason === 'JUMP_FAR', r.actions);
-}
-{
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 0.2, z: 0 }, T(0.2), cfg, caps, 'walk');
-  ok('inside stopDist -> no move', r.actions.length === 0, r.actions);
-}
-
-// ---- director: attack / align / hysteresis ----
-const robot = (x: number, z: number, yaw = 0, notReadyReason: string | null = null) => ({ x, z, y: 0, yaw, notReadyReason });
-const allCaps = (reach = 1.05) => ({ canAttack: true, canJump: true, canDash: true, canTurn: true, weaponReach: reach });
-{
-  const d = new ChaseDirector(flat, cfg);
-  const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(1.0, 0), caps: allCaps(1.05) });
-  ok('in reach + facing -> ATTACK', dec.type === 'attack' && dec.reason === 'ATTACK' && dec.aim !== undefined && dec.committed, dec);
-  // committed attack must not be replaced while target moves
-  const dec2 = d.update(0.3, { dt: 0.3, robot: robot(0, 0, 0), target: T(4, 1), caps: allCaps(1.05) });
-  ok('attack commit protected', dec2.type === 'attack' && dec2.actionId === dec.actionId, { a: dec.actionId, b: dec2.actionId });
-  d.completeAction();
-  const dec3 = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(4, 1), caps: allCaps(1.05) });
-  ok('after attack complete -> move replan (dash/walk/jump)', dec3.type !== 'attack', dec3);
-}
-{
-  const d = new ChaseDirector(flat, cfg);
-  const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, Math.PI), target: T(1.0, 0), caps: allCaps(1.05) });
-  ok('in reach but wrong yaw -> TURN ATTACK_ALIGN with negative delta', dec.type === 'turn' && dec.reason === 'ATTACK_ALIGN' && dec.action?.kind === 'turn' && (dec.action.turnDelta ?? 0) < 0, dec);
-  d.completeAction();
-  const d2 = new ChaseDirector(flat, cfg);
-  const turnOnly = d2.update(0.016, { dt: 0.016, robot: robot(0, 0, Math.PI), target: T(1.0, 0), caps: allCaps(1.05) });
-  d2.completeAction();
-  const dec2 = d2.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(1.0, 0), caps: allCaps(1.05) });
-  ok('aligned next tick -> ATTACK', turnOnly.type === 'turn' && dec2.type === 'attack', { turnOnly, dec2 });
-}
-{
-  const d = new ChaseDirector(flat, cfg);
-  const a = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(1.0, 0), caps: allCaps(1.0) });
-  d.completeAction();
-  const b = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(1.3, 0), caps: allCaps(1.0) }); // reach+hyst 1.35
-  ok('attack hysteresis keeps ATTACK at reach+0.3', a.type === 'attack' && b.type === 'attack', { a: a.type, b: b.type });
-  d.completeAction();
-  const c = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(1.5, 0), caps: allCaps(1.0) });
-  ok('leaves attack beyond hysteresis', c.type !== 'attack', c);
-}
-
-// ---- director: priorities / far jump / commitments ----
-{
-  const d = new ChaseDirector(flat, cfg);
-  const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(18, 0), caps: allCaps(1.05) });
-  ok('director far 18m -> JUMP_FAR committed squats2', dec.type === 'jump' && dec.reason === 'JUMP_FAR' && dec.action?.squats === 2 && dec.committed, dec);
-  const id = dec.actionId; const rc = dec.replanCount;
-  let protectedOk = true;
-  for (let i = 0; i < 5; i++) {
-    const hold = d.update(0.1, { dt: 0.1, robot: robot(0, 0, 0), target: T(18, i * 0.5, 0, 5), caps: allCaps(1.05) });
-    if (hold.type !== 'jump' || hold.actionId !== id || d.getSnapshot().replanCount !== rc) protectedOk = false;
+  // 初始墙距 4m。取剑、移动射击和换位期间都必须能预见小跳，先走近，再整段跨过窄墙。
+  const map = terrain(0.8, 4, 5);
+  for (const [weapon, ready] of [['none',true], ['knife',true], ['knife',false]] as const) {
+    const dir = new ChaseDirector(map), i = input(17,map,weapon,ready);
+    const first = dir.update(0,i);
+    const route = [first.action!, ...dir.getSnapshot().pending.map(o=>o.action).reverse()];
+    const k = route.findIndex(a=>a.kind==='hop');
+    assert.ok(k>1 && route[k-1]!.kind==='walk' && route[k+1]?.kind==='walk', '缺少接近、跨障、续走 '+weapon+'/'+ready);
+    if (ready) assert.ok(route.some(a=>a.kind==='walk' && a.wave?.ranged==='swordWave'));
+    const hop = route[k]!;
+    assert.ok(hop.kind==='hop' && hop.from.x>=4-cfg.hopApproach && hop.to.x>=5.28 && hop.distance<=cfg.hopMax);
   }
-  ok('commit protected while target moves', protectedOk, { id, rc });
-  d.completeAction();
-  const after = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(18, 2.5, 0, 5), caps: allCaps(1.05) });
-  ok('after jump complete follows planned route next action and predicts moving target (z>0)', after.type !== 'hold' && after.type !== 'recover' && after.predicted.z > 0, { after, snap: d.getSnapshot() });
+  const i = input(17,map,'knife',false);
+  const dir = new ChaseDirector(map);
+  let current = dir.update(0, i), steps=0;
+  while (current.action?.kind==='walk' && steps<50) {
+    const step = current.action;
+    assert.equal(dir.update(0.6,i),current);
+    i.robot = { ...step.to, yaw: step.endYaw };
+    assert.ok(dir.completeAction(current.actionId));
+    current = dir.update(0,i);
+    steps++;
+  }
+  assert.ok(steps>10 && current.action?.kind==='hop' && current.action.to.x>=5.28);
+  assert.equal(dir.update(1.05,input(-14,map)), current, '起跳后不改落点');
+  const near = terrain(1.2);
+  const far = input(65,near,'knife');
+  far.caps.canJump = false;
+  assert.equal(first(far,near)?.kind,'hop', '短跳与玩家射程无关');
+  assert.equal(first(input(1.02,near), near)?.kind, 'hop', '玩家站在台阶边缘');
+  assert.equal(first(input(14,near,'bomb'), near)?.kind, 'attack', '手里的炸弹先投出去');
+  const cooldown = input(14,near,'knife',false), cdDir = new ChaseDirector(near);
+  cooldown.caps.canHop = false;
+  cdDir.update(0,cooldown,false);
+  assert.ok(!cdDir.getSnapshot().pending.some(o=>o.action.kind==='hop'));
+  cooldown.caps.canHop = true;
+  assert.equal(cdDir.update(0.01,cooldown).type,'hop','冷却结束立即重新查路');
+  const redirect = new ChaseDirector(near);
+  redirect.update(0,input(14,near),false);
+  assert.notEqual(redirect.update(0.02,input(-14,near)).type,'hop','取出前玩家已转向背后');
+  const high = terrain(12);
+  assert.notEqual(first(input(14,high),high)?.kind,'hop', '超过净空不能硬跳');
 }
 {
-  const d = new ChaseDirector(flat, cfg);
-  const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(5, 0), caps: allCaps(1.05) });
-  ok('director mid 5m -> DASH_MID', dec.type === 'dash' && dec.reason === 'DASH_MID', dec);
+  // 玩家正前方是两层高台的接缝。直线没有双脚支撑面，必须选侧面的安全落脚点。
+  const seam = terrain(1.2);
+  for (let x=1; x<=7; x++) {
+    const t = seam.tileAt(x+0.5,-0.5);
+    t.chunk.heights[t.index] = 2.4;
+  }
+  const hop = first(input(14,seam),seam);
+  assert.ok(hop?.kind==='hop' && hop.distance<=5 && hop.to.z>=0.28);
+  close(hop.to.y,1.2);
+}
+console.log('PASS 远障碍预排走跳衔接、换位与移动射击、平台边缘、侧向落点、冷却重查');
+{
+  const map = terrain(0.6);
+  const s = new GroundSupport();
+  const foot = (x: number, fz = 300) => ({ fz, contact: fz > 0,
+    supportPolygon: [{x:x-0.1,z:0}, {x:x+0.1,z:0.05}, {x:x+0.1,z:-0.05}] });
+  const p = {x:1.35,z:0};
+  s.follow(map, p, [foot(1.09),foot(1.3)]);
+  assert.equal(s.y, 0);
+  s.follow(map, p, [foot(1.2),foot(1.3,0)]);
+  assert.equal(s.y, 0);
+  s.follow(map, p, [foot(1.2),foot(1.3)]);
+  close(s.standingY, 0.6);
+  close(s.y, 0);
+  s.advance(0.12);
+  close(s.y, 0.3);
+  s.advance(0.12);
+  close(s.y, 0.6);
+  s.follow(map, origin, [foot(0.4),foot(0.1)]);
+  close(s.y, 0.6);
+  s.advance(0.24);
+  assert.equal(s.y, 0);
+  s.follow(terrain(0.61), p, [foot(1.2),foot(1.3)]);
+  assert.equal(s.y, 0);
+}
+console.log('PASS 台阶边界、双脚承重、登台与跨障');
+{
+  const dir = new ChaseDirector(flat);
+  const i = weaponsOnly(100);
+  const taking = dir.update(0, i);
+  assert.ok(taking.action?.kind === 'equip' && taking.action.weapon === 'knife');
+  const next = dir.getSnapshot().pending.at(-1)!;
+  assert.ok(next.action.kind === 'walk' && next.action.wave?.ranged === 'swordWave');
+  assert.ok(Object.isFrozen(taking.action) && Object.isFrozen(next.action.wave) && Object.isFrozen(next.goal));
+  const moved = weaponsOnly(80);
+  assert.equal(dir.update(0.9, moved), taking);
+  assert.equal(dir.getSnapshot().replanCount, 1);
+  assert.equal(dir.update(0.1, moved), taking);
+  assert.equal(dir.getSnapshot().replanCount, 2);
+  assert.equal(dir.getSnapshot().predicted?.x, 80);
+  assert.equal(taking.predicted?.x, 100);
+  assert.equal(dir.completeAction(888888), false);
+  assert.equal(dir.completeAction(taking.actionId), true);
+  const shot = dir.update(0, weaponsOnly(80,'knife'));
+  assert.ok(shot.action?.kind === 'walk' && shot.action.wave?.to.x === 80);
+  const tail = dir.getSnapshot().pending.at(-1)!;
+  assert.ok(dir.completeAction(shot.actionId));
+  assert.equal(dir.update(0, weaponsOnly(80, 'knife', false), 'walk').action, tail.action);
+  dir.reset();
+  assert.ok(dir.update(0, i).actionId > shot.actionId);
+  assert.equal(dir.completeAction(shot.actionId), false);
 }
 {
-  const d = new ChaseDirector(flat, cfg);
-  const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(1.5, 0), caps: allCaps(1.05) });
-  ok('director near 1.5m (outside reach, below dashMin) -> WALK_NEAR', dec.type === 'walk' && dec.reason === 'WALK_NEAR' && !dec.committed, dec);
+  const dir = new ChaseDirector(flat), pilot = new HaimaoPilot();
+  let i = input(20), busy = false, steps = 0;
+  let handoff: () => number | null = () => { throw Error('没有步行回调'); };
+  const history: string[] = [];
+  const host: PilotHost = {
+    input: () => i, readyReason: () => null, busy: () => busy,
+    startEquip: a => { history.push(a.weapon); return busy = true; },
+    startWalk: (yaw, fn) => { handoff = fn; history.push('walk'); return busy = true; },
+    startAttack: a => { history.push(a.ranged!); return true; },
+    startDash: () => false, startJump: () => false, stopWalk: () => {},
+  };
+  pilot.update(0,dir,host);
+  pilot.update(2,dir,host);
+  assert.deepEqual(history,['knife']);
+  i = input(20,flat,'knife');
+  busy = false;
+  pilot.update(1.6,dir,host);
+  assert.deepEqual(history,['knife','walk','swordWave']);
+  i = input(20,flat,'knife',false);
+  for (let k=0; k<5; k++) {
+    const a = dir.getSnapshot().active!.action!;
+    assert.equal(a.kind,'walk');
+    if (a.kind === 'walk') i.robot = { ...a.to, yaw: a.endYaw };
+    pilot.update(0.54,dir,host);
+    assert.equal(handoff(),0);
+    assert.equal(pilot.getState().walks,++steps);
+  }
+  i = input(20,flat,'knife');
+  i.caps.ranged!.preferred = 'bombThrow';
+  pilot.update(1,dir,host);
+  assert.equal(handoff(),null);
+  assert.equal(dir.getSnapshot().pending.at(-1)?.action.kind, 'equip');
+  assert.equal(history.length,3);
+  busy = false;
+  pilot.update(0.1,dir,host);
+  assert.equal(history.at(-1),'bomb');
+  assert.equal(first(input(4,flat,'bomb'))?.kind,'attack');
 }
+console.log('PASS 每秒更新、执行中锁定、取物交接、逐步取队尾');
 {
-  const d = new ChaseDirector(flat, cfg);
-  const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0, 'fallen'), target: T(18, 0), caps: allCaps(1.05) });
-  ok('safety gate not ready -> RECOVER', dec.type === 'recover' && dec.reason === 'RECOVER', dec);
-  const hold = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: null, caps: allCaps(1.05) });
-  ok('no target -> HOLD', hold.type === 'hold' && hold.reason === 'HOLD', hold);
-}
-// moving target replan cadence (walk, no dash/jump)
-{
-  const noMoveCaps = { canAttack: true, canJump: false, canDash: false, canTurn: true, weaponReach: 0.4 };
-  const d = new ChaseDirector(flat, cfg);
-  const r0 = d.update(0.05, { dt: 0.05, robot: robot(0, 0, 0), target: T(3, 0, 0, 1), caps: noMoveCaps });
-  const rc0 = d.getSnapshot().replanCount;
-  const r1 = d.update(0.05, { dt: 0.05, robot: robot(0, 0, 0), target: T(3, 0.05, 0, 1), caps: noMoveCaps });
-  ok('walk stays on current action before replan interval', r0.type === 'walk' && r1.actionId === r0.actionId && d.getSnapshot().replanCount === rc0, { r0, r1, rc0 });
-  const r2 = d.update(0.25, { dt: 0.25, robot: robot(0, 0, 0), target: T(3, 0.3, 0, 1), caps: noMoveCaps });
-  ok('walk replans after interval with predicted goal', r2.type === 'walk' && d.getSnapshot().replanCount === rc0 + 1 && r2.predicted.z > 0.1, { r2, snap: d.getSnapshot() });
-  const r3 = d.update(0.05, { dt: 0.05, robot: robot(0, 0, 0), target: T(3, 2.2, 0, 1), caps: noMoveCaps });
-  ok('walk replans on target shift > 1.6m', r3.type === 'walk' && d.getSnapshot().replanCount === rc0 + 2, { r3, snap: d.getSnapshot() });
-}
-// stuck detection
-{
-  const noMoveCaps = { canAttack: true, canJump: false, canDash: false, canTurn: true, weaponReach: 0.4 };
-  const d = new ChaseDirector(flat, cfg);
-  for (let i = 0; i < 12; i++) d.update(0.2, { dt: 0.2, robot: robot(0, 0, 0), target: T(3, 0), caps: noMoveCaps });
-  ok('stationary robot triggers stuck count', d.getSnapshot().stuckCount >= 1, d.getSnapshot().stuckCount);
-}
-// real scaled chunk terrain integration
-{
-  const t = new ChunkTerrain({ seed: 3009, worldScale: 1 / 3 });
-  let best: any = null;
-  for (const c of t.chunksAround(0, 0, 1)) {
-    const ch = t.chunkAt(c.cx, c.cz);
-    for (let lz = 1; lz <= 13; lz++) for (let lx = 1; lx <= 13; lx++) {
-      const h = ch.heights[lz * 15 + lx]!;
-      if (!best || h > best.h) best = { h, x: (c.cx * 15 + lx + 0.5) * t.cell, z: (c.cz * 15 + lz + 0.5) * t.cell };
+  const a = first(input(115));
+  assert.ok(a?.kind === 'jump');
+  close(a.distance,cfg.jumpMax);
+  assert.equal(first(input(19.99))?.kind,'equip');
+  assert.equal(first(input(20))?.kind,'equip');
+  assert.equal(first(input(20.01))?.kind,'dash');
+  assert.equal(first(input(30))?.kind,'dash');
+  assert.equal(first(input(50))?.kind,'dash');
+  assert.equal(first(input(50.01))?.kind,'jump');
+  // 尚未发出的冲刺可以升级为跳跃。已开始的一步直到闭合都不能被替换。
+  const priority = new ChaseDirector(flat);
+  const walking = priority.update(0, input(19, flat, 'knife', false));
+  assert.equal(walking.type, 'walk');
+  assert.equal(priority.update(0.1, input(21, flat, 'knife', false)), walking);
+  assert.equal(priority.getSnapshot().pending.at(-1)?.action.kind, 'dash');
+  assert.equal(priority.update(0.1, input(51)), walking);
+  assert.equal(priority.getSnapshot().pending.at(-1)?.action.kind, 'jump');
+  assert.ok(priority.completeAction(walking.actionId));
+  assert.equal(priority.update(0, input(51)).type, 'jump');
+  const landing = first(input(55));
+  assert.ok(landing?.kind === 'jump');
+  close(55 - landing.to.x,24);
+  const mid = input(65);
+  mid.caps.canJump = false;
+  assert.equal(first(mid)?.kind,'dash');
+  mid.caps.canDash = false;
+  assert.equal(first(mid)?.kind,'equip');
+  const blocked = terrain(1.3,15,17);
+  assert.notEqual(first(input(40,blocked),blocked)?.kind,'dash');
+  for (const dist of [20.01, 30, 50, 86, 115]) {
+    const m = new DashMotion(origin,0);
+    for(let i=0; i<dashEta(dist)*480 && m.phase!=='aim'; i++) m.step(1/480,{x:dist,y:0,z:0,vx:0,vz:0,viewX:-1,viewZ:0},()=>true,()=>true,()=>0,0);
+    assert.equal(m.phase,'aim');
+    close(dist-m.x,DASH.standOff,0.06);
+    assert.ok(m.elapsed > DASH.windup && m.speed === 0);
+  }
+  for (const range of [2.5, 5, 8, 22, 55, 100]) {
+    for (const angle of [0, Math.PI/4, -Math.PI/2, Math.PI, 3*Math.PI/4]) {
+      const m = new DashMotion(origin,Math.PI);
+      const p = { x:range,y:0,z:0,vx:0,vz:0, viewX:Math.cos(angle), viewZ:Math.sin(angle) };
+      let minimum = Infinity, peak=0, bank=0, side=0;
+      for(let i=0;i<15*480 && m.phase!=='aim';i++) {
+        m.step(1/480,p,()=>true,()=>true,()=>0,0);
+        const horizontal = Math.hypot(m.x-p.x,m.z);
+        minimum = Math.min(minimum,horizontal);
+        peak = Math.max(peak,m.lift);
+        if (m.stage==='flyover') side = Math.max(side, Math.abs(m.z));
+        bank = Math.max(bank, Math.abs(m.roll));
+        if (horizontal < 0.3) assert.ok(m.lift > 3.9, '头顶净空不足');
+        assert.ok(!m.attacking, '飞越阶段不能撞人');
+      }
+      assert.equal(m.phase,'aim', '未绕至前方 '+range+'/'+angle);
+      assert.ok(minimum<0.03 && peak>4 && m.visibleTime>=DASH.show-1e-6);
+      if (range>=22) assert.ok(peak>5 && side>.35 && bank>.03);
+      close(m.x,p.x+p.viewX*DASH.standOff,0.06);
+      close(m.z,p.z+p.viewZ*DASH.standOff,0.06);
+      const locked=m.yaw;
+      for(let i=0; i<(DASH.aim+0.12)*480; i++) m.step(1/480,{...p,z:4},()=>true,()=>true,()=>0,0);
+      assert.ok(m.attacking);
+      close(m.yaw,locked);
     }
   }
-  const d = new ChaseDirector(t, { ...cfg, attackHysteresis: 0.35 });
-  const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: { x: best.x, z: best.z, groundY: best.h, vx: 0, vz: 0, speed: 0, alive: true }, caps: allCaps(1.0) });
-  ok('scaled ChunkTerrain: high target first faces it (JUMP_ALIGN) or jumps with 2 squats', (dec.type === 'jump' && dec.action?.squats === 2) || (dec.type === 'turn' && dec.reason === 'JUMP_ALIGN'), { best, dec });
-  const far = planChaseRoute(t, { x: 0, z: 0 }, { x: 12, z: 0 }, T(12), cfg, caps, 'jump');
-  ok('scaled ChunkTerrain: 12m across chunks -> first action jump', far.actions[0]?.kind === 'jump' && far.actions[0]?.squats === 2, far.actions);
+  {
+    const m = new DashMotion(origin,0);
+    const p = { x:5,y:0,z:0,vx:0,vz:0, viewX:-1,viewZ:0 };
+    for(let i=0; i<10*480; i++) {
+      m.step(1/480,p,()=>true,()=>false,()=>0,0);
+      assert.ok(!m.attacking && !m.warning.locked, '视线遮挡禁止冲击');
+    }
+    assert.equal(m.phase,'settle');
+  }
+  {
+    // 玩家持续跑动，在正面亮招期间突然转向。必须重新出现并完整亮招，再锁定。
+    const m = new DashMotion(origin,0);
+    const dt = 1/480;
+    const player = { x:22,y:0,z:0,vx:0.5,vz:0.8,viewX:1,viewZ:0 };
+    let changed = false, pass = Infinity, visible = 0, peak = 0;
+    for (let i=0; i<10*480 && !m.warning.locked; i++) {
+      player.x += player.vx*dt;
+      player.z += player.vz*dt;
+      const {x,z,lift}=m;
+      if (!changed && m.visibleTime>0.15) {
+        changed = true;
+        player.viewX = 0;
+        player.viewZ = 1;
+      }
+      m.step(dt,player,()=>true,()=>true,()=>0,0);
+      peak = Math.max(peak,Math.hypot(m.x-x,m.z-z,m.lift-lift)/dt);
+      pass = Math.min(pass,Math.hypot(m.x-player.x,m.z-player.z));
+      assert.ok(!m.attacking);
+      if (changed) {
+        if (m.z-player.z > DASH.standOff*Math.cos(DASH.viewAngle)) visible+=dt;
+        else { visible=0; close(m.visibleTime,0); }
+      }
+    }
+    assert.equal(m.phase,'aim');
+    assert.ok(pass<0.03 && peak<26 && changed && visible>=DASH.show-1e-6);
+    close(m.x,player.x);
+    close(m.z,player.z+DASH.standOff);
+  }
+  {
+    // 高空失去目标时不能跟随传送，收势期间限制下落速度。
+    const m = new DashMotion(origin,0);
+    const p = { x:55,y:0,z:0,vx:0,vz:0,viewX:1,viewZ:0 };
+    for(let i=0;i<6*480 && m.lift<9;i++) m.step(1/480,p,()=>true,()=>true,()=>0,0);
+    assert.ok(m.lift>=9);
+    const {x,z} = m;
+    for(let i=0;i<4*480;i++) {
+      const was=m.lift;
+      m.step(1/480,{...p,x:-55},()=>true,()=>true,()=>0,0);
+      assert.ok(!m.attacking && Math.abs(was-m.lift)*480<8.001);
+      close(m.x,x); close(m.z,z);
+    }
+    assert.equal(m.phase,'settle');
+    close(m.roll,0); close(m.pitch,0); close(m.lift,0);
+  }
+  const dash = first(input(5));
+  assert.ok(dash?.kind === 'dash' && !('to' in dash));
+  const i = input(4);
+  i.caps.canDash = false;
+  assert.equal(first(i)?.kind,'equip');
+  const dashMotion = new DashMotion(origin, 0);
+  const ticks = (n: number) => {
+    for(let i=0; i<n; i++) dashMotion.step(1/480, { x:5,y:0,z:0,vx:0,vz:0,viewX:-1,viewZ:0 }, () => true, () => true, () => 0, 0);
+  };
+  ticks(959);
+  close(dashMotion.x,0);
+  close(dashMotion.load,1);
+  close(dashMotion.lift,DASH.hover);
+  for(let i=0; i<2400 && dashMotion.phase !== 'aim'; i++) ticks(1);
+  assert.equal(dashMotion.phase,'aim');
+  close(5 - dashMotion.x,DASH.standOff,0.06);
+  const cd = new SkillCooldowns();
+  for (const [k,d] of [['jump',60], ['dash',30], ['hop',5]] as const) {
+    assert.ok(cd.start(k,2));
+    assert.ok(!cd.start(k,2+d-0.01));
+    assert.ok(cd.ready(k,2+d));
+  }
+  assert.deepEqual(cd.remaining(3),{ dash:29, jump:59, hop:4 });
 }
+{
+  const wd = new ActionWatchdog();
+  const id = {};
+  assert.equal(wd.update(4,id,'取物','蹲下'),false);
+  assert.equal(wd.update(4,id,'取物','抓握'),false);
+  assert.equal(wd.update(0,id,'取物','抓握'),false);
+  assert.equal(wd.update(1,id,'取物','蹲下'),true);
+  assert.equal(wd.update(1,{},'取物','蹲下'),false);
+  const clock = new FrameClock(1/480,32);
+  assert.equal(clock.steps(10,1),32);
+  assert.equal(clock.steps(0,1),0);
+  assert.equal(clock.steps(1,0),0);
+  let total = 0;
+  for(let i=0; i<120; i++) total += clock.steps(1/60,1);
+  assert.equal(total,960);
+  const walkSpeed = (factor?: number) => {
+    const player = new RoamingPlayer(flat, () => ({minX:0,maxX:20,minZ:0,maxZ:20}), {x:0,z:0,speedFactor:factor});
+    assert.ok(player.goTo(1,0));
+    player.update(0.1);
+    return player.getState().speed;
+  };
+  close(walkSpeed()*2,walkSpeed(1));
+  assert.ok(walkSpeed() > 0);
+}
+console.log('PASS 冲刺、远跳、技能冷却、卡死重组与时间倍率');
 
-console.log(`\nSUMMARY pass=${pass} fail=${fail}`);
-if (fail) process.exitCode = 1;
+{
+  const i = input(35);
+  i.target!.vz = 0.5;
+  const aim = rangedIntercept(flat, origin, i.target!, 'swordWave')!;
+  assert.ok(aim.z > 1 && aim.lead > 2.4);
+  close(aim.z,0.5*aim.lead,0.001);
+  assert.equal(rangedIntercept(flat, origin, input(100.01).target!, 'bombThrow'),null);
+  const wall = terrain(2,7,10);
+  assert.equal(rangedIntercept(wall, origin, i.target!, 'swordWave'),null);
+  assert.ok(rangedIntercept(wall, origin, i.target!, 'bombThrow'));
+  const take = first(input(35,wall),wall);
+  assert.ok(take?.kind === 'equip' && take.weapon === 'bomb');
+  const nearWall = terrain(1.6,3,4);
+  const closeRoute = new ChaseDirector(nearWall);
+  assert.equal(closeRoute.update(0,input(14,nearWall)).type,'walk');
+  assert.ok(closeRoute.getSnapshot().pending.some(o=>o.action.kind==='hop'));
+  const following = input(35,wall,'none',false);
+  assert.equal(first(following,wall)?.kind,'walk');
+  following.caps.ranged!.walking = following.caps.ranged!.ready = true;
+  assert.equal(first(following,wall)?.kind,'walk');
+  const protectedZone = first(weaponsOnly(cfg.playerRange+0.2, 'knife'));
+  assert.ok(protectedZone?.kind === 'attack' && protectedZone.ranged === 'swordWave');
+}
+{
+  const arena = new CombatArena({autoRespawn:false, groundAt: () => 0});
+  const other = arena.spawnBall({x:1.2,z:0});
+  other.frozen = true;
+  const p = arena.spawnExternalTarget({x:100,z:0});
+  let weapon: CombatWeapon = 'none';
+  let bombs = 0, shots = 0;
+  const host: CombatHost = {
+    getPose: () => origin, getHand: () => ({ x:0.25,y:1,z:0 }),
+    getWeapon: () => weapon, canAct: () => true, canFireWalking: () => true,
+    consumeBomb: id => {
+      assert.equal(weapon,'bomb');
+      assert.ok(arena.projectiles.some(b => b.id === id && b.kind === 'bomb'));
+      weapon = 'none';
+      bombs++;
+    },
+    isTurning: () => false, turnTo() {}, isApproaching: () => false, startApproach() {}, stopApproach() {},
+    onAttackStart() {}, onAttackRelease() { shots++; }, onAttackEnd() {},
+  };
+  const fight = new CombatDirector(host, arena);
+  const advance = (s: number) => { for (let k=0;k<Math.round(s*240);k++) fight.update(1/240); };
+  const fire = (kind: 'swordWave' | 'bombThrow') => fight.tryStartAttackOn(p.id,p,0,kind);
+  assert.equal(fire('swordWave'),false);
+  assert.equal(fire('bombThrow'),false);
+  weapon = 'knife';
+  assert.equal(fire('bombThrow'),false);
+  assert.ok(fire('swordWave'));
+  assert.equal(fire('swordWave'),false);
+  advance(6);
+  assert.equal(p.hp,78);
+  assert.equal(weapon,'knife');
+  assert.ok(fire('swordWave'));
+  advance(6);
+  assert.equal(p.hp,56);
+  assert.equal(other.hp,100);
+  weapon = 'bomb';
+  assert.ok(fire('bombThrow'));
+  advance(ATTACK_SPECS.bombThrow.windup - 0.02);
+  assert.equal(weapon,'bomb');
+  advance(0.05);
+  assert.equal(weapon,'none');
+  assert.equal(bombs,1);
+  advance(6.5);
+  assert.equal(p.hp,8);
+  assert.equal(shots,3);
+  assert.ok(!fire('bombThrow'));
+  weapon = 'knife';
+  p.x = 100.01;
+  assert.equal(fire('swordWave'),false);
+  p.x = 100;
+  assert.ok(fire('swordWave'));
+  p.x = 100.1;
+  advance(6);
+  assert.equal(p.hp,8);
+  assert.equal(arena.projectiles.length,0);
+  p.x = 5;
+  assert.equal(arena.resolveDashContact(p.id, {x:4,y:0,z:0},0.6),null);
+  assert.equal(arena.resolveDashContact(p.id, {x:4.5,y:0,z:0},0.6)?.damage,32);
+}
+console.log('PASS 取武器约束、移动预瞄、遮挡、百米伤害、炸弹消耗与冲刺接触');

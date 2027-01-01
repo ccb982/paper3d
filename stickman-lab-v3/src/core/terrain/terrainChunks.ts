@@ -5,9 +5,9 @@
 //   · chunk 尺寸 60m，地块 4m，每 chunk 225 个地块；
 //   · 每块顶面绝对平整（粗块不细分），块型/高度/风格组由 seed + chunk 坐标确定性生成；
 //   · 风格组每 chunk 抽一次（沙土/沃绿/灰烬/霜蓝），顶面纯色顶点色 + 硬边侧壁；
-//   · 物理/通行规则：相邻地块高差 >0.5m 需要跳跃；≤0.5m 当平地走/冲，高度自动抬升。
+//   · 物理/通行规则：相邻地块高差超过通行阈值需要跳跃，其余当平地走/冲，高度自动抬升。
 import { hash2, vnoise } from './terrainNoise';
-import type { TerrainKind } from './terrainMap';
+import { WALKABLE_STEP_HEIGHT, type TerrainKind } from './terrainMap';
 import {
   CHUNK_SIZE, BLOCK_SIZE, BLOCKS_PER_SIDE, TILES_PER_CHUNK, TILES, TILES_BY_KEY,
   TILE_FLAT_SAND, pickGroup, tileLookRgb, type CoarseGroupDef, type CoarseTileDef,
@@ -66,7 +66,7 @@ export interface ChunkSample {
 
 export class ChunkTerrain {
   readonly seed: number;
-  /** 世界缩放：几何（chunk/地块/高度）统一 ×worldScale；海猫本体与 0.5m 规则保持真实米制。 */
+  /** 世界缩放：几何（chunk/地块/高度）统一 ×worldScale；海猫本体与台阶阈值保持真实米制。 */
   readonly worldScale: number;
   readonly cell: number;
   readonly chunkSize: number;
@@ -81,7 +81,7 @@ export class ChunkTerrain {
     this.worldScale = Math.max(0.05, opts.worldScale ?? 1);
     this.cell = BLOCK_SIZE * this.worldScale;
     this.chunkSize = CHUNK_SIZE * this.worldScale;
-    this.stepHeight = opts.stepHeight ?? 0.5;
+    this.stepHeight = opts.stepHeight ?? WALKABLE_STEP_HEIGHT;
     this.waterLevel = WATER_LEVEL * this.worldScale;
     this.params = seedParams(this.seed);
   }

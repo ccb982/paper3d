@@ -58,12 +58,33 @@ export function needsJump(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint): 
 export class GroundSupport {
   private height = 0;
   private airborneY: number | null = null;
-  get y(): number { return this.airborneY ?? this.height; }
+  private lift: { delta: number; elapsed: number; duration: number } | null = null;
+
+  get y(): number {
+    const base = this.airborneY ?? this.height;
+    if (!this.lift) return base;
+    const u = this.lift.elapsed / this.lift.duration;
+    return base - this.lift.delta * (1 - u * u * (3 - 2 * u));
+  }
   get standingY(): number { return this.height; }
 
   reset(terrain: RouteTerrain, pos: XZ): void {
     this.height = groundAt(terrain, pos.x, pos.z);
     this.airborneY = null;
+    this.lift = null;
+  }
+
+  /** 支撑层立即确定，角色、相机和发射点随同一条曲线升降。连续台阶从当前高度衔接。 */
+  changeLevel(height: number, duration = 0.24): void {
+    if (this.airborneY !== null || height === this.height || !Number.isFinite(height) || !(duration > 0)) return;
+    this.lift = { delta: height - this.y, elapsed: 0, duration };
+    this.height = height;
+  }
+
+  advance(dt: number): void {
+    if (!this.lift || !(dt > 0)) return;
+    this.lift.elapsed += dt;
+    if (this.lift.elapsed + 1e-8 >= this.lift.duration) this.lift = null;
   }
 
   /** 腾空时只插值底面，抛物线的离地部分由物理骨架负责。 */
@@ -86,6 +107,6 @@ export class GroundSupport {
         if (Math.abs(groundAt(terrain, p.x, p.z) - h) > EPS) return;
       }
     }
-    this.height = h;
+    this.changeLevel(h);
   }
 }

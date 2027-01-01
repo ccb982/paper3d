@@ -1,15 +1,15 @@
-import type { AttackAction, JumpAction, TurnAction, ChaseActionKind, ChaseDecision, ChaseInput } from './chaseTypes';
+import type { AttackAction, EquipAction, JumpAction, ChaseActionKind, ChaseDecision, ChaseInput } from './chaseTypes';
 import type { ChaseDirector } from './chaseDirector';
 
 export interface PilotHost {
   input(): ChaseInput;
   readyReason(): string | null;
   busy(): boolean;
-  startTurn(action: TurnAction): boolean;
   startWalk(firstYaw: number, handoff: () => number | null): boolean;
   startJump(action: JumpAction): boolean;
   startDash(): boolean;
   startAttack(action: AttackAction): boolean;
+  startEquip(action: EquipAction): boolean;
   stopWalk(): void;
 }
 
@@ -20,12 +20,12 @@ export class HaimaoPilot {
   private running: ChaseDecision | null = null;
   private mode: Mode = 'idle';
   private detail = '';
-  private turns = 0;
+  private turnSteps = 0;
   private walks = 0;
 
   getState() {
     return { mode: this.mode, detail: this.detail, runningId: this.running?.actionId ?? null,
-      turns: this.turns, walks: this.walks };
+      turnSteps: this.turnSteps, walks: this.walks };
   }
 
   forceIdle(): void {
@@ -36,7 +36,7 @@ export class HaimaoPilot {
 
   reset(): void {
     this.forceIdle();
-    this.walks = this.turns = 0;
+    this.walks = this.turnSteps = 0;
   }
 
   cancel(host: PilotHost): void {
@@ -48,6 +48,7 @@ export class HaimaoPilot {
     // 这里已经通过触地、接重、抓地检查。还在同一个物理拍内，可直接续走。
     if (this.running?.type !== 'walk' || !dir.completeAction(this.running.actionId)) return null;
     this.walks++;
+    if (this.running.action?.kind === 'walk' && this.running.action.stepYaw) this.turnSteps++;
     this.running = null;
     const next = dir.update(0, host.input(), 'walk');
     if (next.action?.kind !== 'walk') {
@@ -56,6 +57,7 @@ export class HaimaoPilot {
       return null;
     }
     this.running = next;
+    if (next.action.wave) host.startAttack(next.action.wave);
     return next.action.stepYaw;
   }
 
@@ -65,7 +67,6 @@ export class HaimaoPilot {
     if (this.running && !busy) {
       // 正常的步行只从 handoff 完成。提前退出说明本步未闭合，不记作成功。
       const ok = !input.robot.notReadyReason && this.running.type !== 'walk';
-      if (ok && this.running.type === 'turn') this.turns++;
       dir.completeAction(this.running.actionId, ok);
       this.forceIdle();
     }
@@ -81,11 +82,14 @@ export class HaimaoPilot {
     if (!a) { this.forceIdle(); return dec; }
     let started: boolean;
     switch (a.kind) {
-      case 'walk': started = host.startWalk(a.stepYaw, () => this.handoff(dir, host)); break;
-      case 'turn': started = host.startTurn(a); break;
+      case 'walk':
+        started = host.startWalk(a.stepYaw, () => this.handoff(dir, host));
+        if (started && a.wave) host.startAttack(a.wave);
+        break;
       case 'hop':
       case 'jump': started = host.startJump(a); break;
       case 'dash': started = host.startDash(); break;
+      case 'equip': started = host.startEquip(a); break;
       case 'attack': started = host.startAttack(a); break;
     }
     if (started) {

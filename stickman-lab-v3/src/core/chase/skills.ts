@@ -1,8 +1,9 @@
 import type { ChaseCapabilities, ChaseConfig } from './chaseTypes';
 import { DASH } from './dashMotion';
+import { FLY, flyoverTime } from './dashFlyover';
 
 /** 冷却属于这场战斗。重组会换一套骨架，时钟和已经消耗的技能仍属于同一场。 */
-export const SKILL_COOLDOWNS = { dash: 10, jump: 20, hop: 3 } as const;
+export const SKILL_COOLDOWNS = { dash: 30, jump: 60, hop: 5 } as const;
 type Skill = keyof typeof SKILL_COOLDOWNS;
 
 export class SkillCooldowns {
@@ -25,13 +26,12 @@ export class SkillCooldowns {
 }
 
 export function dashInRange(d: number, cfg: ChaseConfig, caps: ChaseCapabilities): boolean {
-  return caps.canDash && d >= cfg.dashMin && d <= cfg.dashMax;
+  return caps.canDash && ((d >= cfg.dashMin && d <= cfg.dashMax) || d > cfg.farDashDist);
 }
 
 /** 仅用于估算拦截时间，技能的终止由它自己的实际命中和收招决定。 */
 export function dashEta(d: number): number {
-  const approach = d >= DASH.runUp ? (d - DASH.standOff) / DASH.approachSpeed + 0.2 : 0;
-  return DASH.windup + approach + DASH.aim + 0.17;
+  return DASH.windup + flyoverTime(d) + FLY.descent + DASH.show + DASH.aim + DASH.standOff / DASH.strikeSpeed;
 }
 
 export type JumpKind = 'jump' | 'hop';

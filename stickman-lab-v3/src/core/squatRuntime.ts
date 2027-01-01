@@ -158,7 +158,7 @@ export class SquatRuntime {
       const g2 = globalThis as Record<string, unknown>;
       const keep = new Set([
         '__SQC_PROBE', '__SQC_MAIN_READY', '__SQC_FRAME_COUNT', '__SQC_LAST_FRAME_AT',
-        '__SQC_WEB_SEED', '__SQC_IS_SEEDED',
+        '__SQC_WEB_SEED', '__SQC_IS_SEEDED', '__SQC_REASSEMBLE_STATE',
       ]);
       for (const k of Object.keys(g2)) {
         if (!/^__(SQC|SQR)_/.test(k)) continue;

@@ -28,5 +28,6 @@ for (const args of cases) {
   reports.push({ route: args.split(' ')[0], ...p });
 }
 console.table(reports, ['route', 'cadence', 'netCm', 'speed', 'kneeAtTouch', 'kneeLoaded', 'armRangeCm', 'armLeadCm', 'doublePct']);
+console.table(reports, ['route', 'ankleStepCm', 'strideCm', 'widthCm', 'hipRange', 'kneeRange', 'rollRange', 'pitchRange', 'turnRadiusM', 'leanDeg']);
 console.table(reports, ['route', 'approachSpeed', 'preContactDropPct', 'peakToContactMs', 'pullbackCm', 'reverseSpeed']);
 console.table(reports, ['route', 'swingPeak', 'pushAccel', 'brakeAccel', 'comPushAccel', 'comBrakeAccel']);

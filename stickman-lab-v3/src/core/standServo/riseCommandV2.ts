@@ -492,7 +492,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const mg = Math.max(1, ctx.world.sk.massTotal * 9.81);
       if (st0?.feet?.[0]?.contact && st0.feet[1]?.contact && (!jumpMode || this.jumpPhase !== 'launch') && !jumpAirPhase) {
         // 双脚着地后用真实支撑多边形和三轴接触力矩，提前制动，避免起立至顶仍带横向速度。
-        const kp = num('RISE_KP_TEST', 0.7), kv = num('RISE_KV_TEST', 1.5);
+        const kp = 0.7, kv = 1.5;
         const targetX = mid.x + fwdX * k.comX, targetZ = mid.z + fwdZ * k.comX;
         const com = ctx.sensors.com;
         const balance = solveStandStage1(ctx.world, st0, dt, {
@@ -500,10 +500,9 @@ export class RiseCommandV2 implements LowerBodyCommand {
           copX: com[0]! + kv * cvx / omegaC + kp * (com[0]! - targetX),
           copZ: com[2]! + kv * cvz / omegaC + kp * (com[2]! - targetZ),
         });
-        const blend = num('RISE_BLEND_TEST', 1);
         for (let i = 0; i < bodyN; i++) {
           if (!/^(hip|knee|foot)_/.test(body.dofs[i]!.name)) continue;
-          this.tauGravity[i] = (1 - blend) * this.tauGravity[i]! + blend * balance.tau[i]!;
+          this.tauGravity[i] = balance.tau[i]!;
         }
       } else if (st0?.feet && st0.feet.length >= 2) {
         // 左右腿分别按实际 COM 投影分配竖直载荷，脚 CoP 限制在各自支撑内；不再双腿同力。

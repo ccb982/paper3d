@@ -1,9 +1,12 @@
 import type { World } from './world';
 import type { ControlModule } from './control';
 import { SquatRuntime } from './squatRuntime';
+import { HoverPose } from './chase/hoverPose';
 import { supportCleanReset } from './servo/supportClean';
 import { resetRescueState } from './servo/rescue';
-import { captureStandHome } from './standServo/standRighting';
+import { standingReady } from './standServo/standingReady';
+import { worldAngles } from './singleLegServo/singleLegFootPath';
+import { captureStandHome, relocateStandHome } from './standServo/standRighting';
 import {
   applyArmPose, applyHandPose, crouchFistPose, guardPose, holdPose, mixPose, reachPose, relaxedPose,
 } from './combat/handPoses';
@@ -17,7 +20,7 @@ const smooth = (u: number): number => {
 };
 
 export type SummonKind = 'knife' | 'bomb';
-export type SummonPhase = 'crouch' | 'conjure' | 'grab' | 'rise' | 'settle' | 'done';
+export type SummonPhase = 'brace' | 'crouch' | 'conjure' | 'grab' | 'rise' | 'settle' | 'done';
 
 export interface SummonOptions {
   kind: SummonKind;
@@ -28,6 +31,8 @@ export interface SummonOptions {
   grabT?: number;
   riseT?: number;
   holdT?: number;
+  /** 实战从当前朝向与脚锚进入，不初始化演示场景。 */
+  inPlace?: boolean;
 }
 
 /**
@@ -49,6 +54,7 @@ export class SummonRuntime {
   readonly riseDur: number;
   readonly holdT: number;
   private squat: SquatRuntime | null = null;
+  private brace: HoverPose | null = null;
   private readonly envSaved: Record<string, string | undefined> = {};
   private prevExternalHook: World['externalStepHook'] = null;
   private footAnchors: { l: { x: number; z: number; yaw: number }; r: { x: number; z: number; yaw: number } } | null = null;
@@ -56,11 +62,37 @@ export class SummonRuntime {
   private riseElapsed = 0;
   private settleT = 0;
   private groundT = 0;
+  /** 原取物蹲起控制器在局部 +X 下工作。整场战斗继续使用原来的世界坐标。 */
+  frame: { x: number; z: number; yaw: number } | null = null;
+
+  private transformPose(yaw: number, fromX: number, fromZ: number, toX: number, toZ: number): void {
+    const w = this.world;
+    const sn = Math.sin(yaw), cs = Math.cos(yaw);
+    const s = Math.sin(yaw / 2), c = Math.cos(yaw / 2);
+    for (const rb of w.body.allBodies) {
+      const p = rb.translation(), q = rb.rotation();
+      const dx = p.x - fromX, dz = p.z - fromZ;
+      rb.setTranslation({ x: toX + dx * cs + dz * sn, y: p.y, z: toZ - dx * sn + dz * cs }, true);
+      rb.setRotation({ x: c*q.x + s*q.z, y: c*q.y + s*q.w, z: c*q.z - s*q.x, w: c*q.w - s*q.y }, true);
+      rb.recomputeMassPropertiesFromColliders();
+    }
+    this.zeroBodies();
+    w.body.updateDofState();
+  }
+
+  private leaveFrame(): void {
+    if (!this.frame) return;
+    const { x, z, yaw } = this.frame;
+    this.frame = null;
+    this.transformPose(yaw, 0, 0, x, z);
+    this.control.resetToDefaultStand();
+    relocateStandHome(this.world, x, z, yaw);
+  }
 
   constructor(
     private readonly world: World,
     private readonly control: ControlModule,
-    opts: SummonOptions,
+    private readonly opts: SummonOptions,
   ) {
     this.kind = opts.kind;
     this.hand = opts.kind === 'knife' ? 'r' : (opts.hand ?? (Math.random() < 0.5 ? 'l' : 'r'));
@@ -75,7 +107,7 @@ export class SummonRuntime {
   private saveEnv(): void {
     const env = envStore();
     if (!env) return;
-    for (const k of ['SQD_T', 'SQC_SQD_HOLD_P', 'SQC_SQD_NO_SUPPORT', 'SQC_AUTO_RISE_ENABLE', 'SQC_AUTO_RISE_T', 'SQC_JUMP_MODE']) {
+    for (const k of ['SQD_T', 'SQC_SQD_HOLD_P', 'SQC_SQD_NO_SUPPORT', 'SQC_AUTO_RISE_ENABLE', 'SQC_AUTO_RISE_T', 'SQC_JUMP_MODE', 'SQC_RISE_HOLD_T']) {
       this.envSaved[k] = env[k];
     }
   }
@@ -102,7 +134,7 @@ export class SummonRuntime {
   private applyArms(): void {
     const m = this.control.manual;
     if (this.phase === 'crouch') {
-      const u = smooth(this.elapsed / Math.max(0.2, this.descentT * 0.75));
+      const u = smooth(this.phaseT / Math.max(0.2, this.descentT * 0.75));
       for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, mixPose(relaxedPose, crouchFistPose(sd), u));
       return;
     }
@@ -168,11 +200,12 @@ export class SummonRuntime {
       const a = this.footAnchors[side];
       const p = rb.translation();
       const v = rb.linvel();
-      const kraft = (e: number, vel: number): number => Math.max(-1.2, Math.min(1.2, 55 * e - 12 * vel));
-      rb.setLinvel({ x: kraft(a.x - p.x, v.x), y: v.y, z: kraft(a.z - p.z, v.z) }, true);
+      // 写的是速度而非力。每拍以锚点误差给出目标速度，保留少量原速度，避免正负限速间反复跳变。
+      const follow = (e: number, vel: number) => Math.max(-1.2, Math.min(1.2, 45 * e + 0.15 * vel));
+      rb.setLinvel({ x: follow(a.x - p.x, v.x), y: v.y, z: follow(a.z - p.z, v.z) }, true);
       const aw = rb.angvel();
       const ey = Math.atan2(Math.sin(a.yaw - this.footYaw(w, side)), Math.cos(a.yaw - this.footYaw(w, side)));
-      const wy = Math.max(-2.5, Math.min(2.5, -35 * ey + 8 * aw.y));
+      const wy = Math.max(-2.5, Math.min(2.5, 35 * ey - 0.1 * aw.y));
       rb.setAngvel({ x: aw.x, y: wy, z: aw.z }, true);
     }
   }
@@ -184,7 +217,7 @@ export class SummonRuntime {
   }
 
   private restoreFootHook(): void {
-    this.world.externalStepHook = this.prevExternalHook;
+    if (this.footHook && this.world.externalStepHook === this.footHook) this.world.externalStepHook = this.prevExternalHook;
   }
 
   start(): void {
@@ -198,31 +231,54 @@ export class SummonRuntime {
     ctl.manual.clear();
     supportCleanReset();
     resetRescueState();
-    // 记录当前站位并清空倒地/旧动作/外力，重置到干净标准站姿（脚仍落在地面上）。
-    const c0 = new Float64Array(3);
-    w.body.com(c0);
-    const targetX = c0[0]!, targetZ = c0[2]!;
-    w.controller = ctl;
-    w.driveEnabled = true;
-    w.reset();
-    w.body.setFootMassScale(1);
-    this.zeroBodies();
-    const c1 = new Float64Array(3);
-    w.body.com(c1);
-    const dx = targetX - c1[0]!, dz = targetZ - c1[2]!;
-    for (const rb of this.allRbs()) {
-      const tr = rb.translation();
-      rb.setTranslation({ x: tr.x + dx, y: tr.y, z: tr.z + dz }, true);
+    if (this.opts.inPlace) {
+      const center = new Float64Array(3);
+      w.body.com(center);
+      const yaw = worldAngles(w.torso().rotation())[1];
+      const x = center[0]!, z = center[2]!;
+      this.frame = { x, z, yaw };
+      this.transformPose(-yaw, x, z, 0, 0);
+      relocateStandHome(w, 0, 0, 0);
+      ctl.resetToDefaultStand();
+    } else {
+      // 记录当前站位并清空倒地/旧动作/外力，重置到干净标准站姿（脚仍落在地面上）。
+      const c0 = new Float64Array(3);
+      w.body.com(c0);
+      const targetX = c0[0]!, targetZ = c0[2]!;
+      w.controller = ctl;
+      w.driveEnabled = true;
+      w.reset();
+      w.body.setFootMassScale(1);
+      this.zeroBodies();
+      const c1 = new Float64Array(3);
+      w.body.com(c1);
+      const dx = targetX - c1[0]!, dz = targetZ - c1[2]!;
+      for (const rb of this.allRbs()) {
+        const tr = rb.translation();
+        rb.setTranslation({ x: tr.x + dx, y: tr.y, z: tr.z + dz }, true);
+      }
+      this.zeroBodies();
+      w.drive.captureRest();
+      ctl.resetToDefaultStand();
+      supportCleanReset();
+      resetRescueState();
+      captureStandHome(w);
+      w.drive.captureRest();
+      this.zeroBodies();
+      w.body.setFootMassScale(1);
     }
-    this.zeroBodies();
-    w.drive.captureRest();
-    ctl.resetToDefaultStand();
-    supportCleanReset();
-    resetRescueState();
-    captureStandHome(w);
-    w.drive.captureRest();
-    this.zeroBodies();
-    w.body.setFootMassScale(1);
+    if (this.frame) {
+      // 刚结束弧线步时双脚常前后错开。先利用原地转身的骨架收脚，避免蹲起时一脚悬空。
+      this.brace = new HoverPose(w, ctl, 0);
+      this.phase = 'brace';
+      this.publish();
+      return;
+    }
+    this.beginCrouch();
+  }
+
+  private beginCrouch(): void {
+    const w = this.world, ctl = this.control;
     this.captureFootAnchors();
     this.installFootHook();
     const env = envStore();
@@ -238,7 +294,6 @@ export class SummonRuntime {
     this.squat.start();
     this.phase = 'crouch';
     this.phaseT = 0;
-    this.elapsed = 0;
     this.finished = false;
     this.riseElapsed = 0;
     this.settleT = 0;
@@ -277,6 +332,23 @@ export class SummonRuntime {
     this.elapsed += dt;
     this.phaseT += dt;
 
+    if (this.brace && this.frame) {
+      const u = Math.min(1, this.phaseT / 0.28);
+      this.brace.step({ x: 0, z: 0, lift: 0, elapsed: u * 0.18, yaw: 0, load: 0, thrust: 0, swing: 0 });
+      if (u >= 1) {
+        this.brace.dispose();
+        this.brace = null;
+        // 收脚姿势与原演示的下蹲初态对齐，避免把上一招的转腰和接触缓存带进蹲起。
+        w.restoreStandPose();
+        w.body.setFootMassScale(1);
+        this.zeroBodies();
+        this.control.resetToDefaultStand();
+        this.beginCrouch();
+      }
+      this.publish();
+      return;
+    }
+
     if (this.phase === 'crouch' || this.phase === 'conjure' || this.phase === 'grab') {
       this.applyArms();
       this.squat?.step();
@@ -302,7 +374,7 @@ export class SummonRuntime {
       this.applyArms();
       w.advance(1);
       this.riseElapsed += dt;
-      if ((globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE === 1 || this.riseElapsed > 5) {
+      if ((globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE === 1 || (!this.frame && this.riseElapsed > 5)) {
         this.phase = 'settle';
         this.phaseT = 0;
         this.settleT = 0;
@@ -314,12 +386,13 @@ export class SummonRuntime {
     if (this.phase === 'settle') {
       this.applyArms();
       w.advance(1);
-      this.settleT += dt;
+      this.settleT = !this.frame || standingReady(w, this.control) ? this.settleT + dt : 0;
       if (this.settleT >= this.holdT) {
         this.restoreEnv();
         delete (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE;
         delete (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE;
         this.restoreFootHook();
+        this.leaveFrame();
         this.finished = true;
         this.phase = 'done';
         this.publish();
@@ -330,8 +403,11 @@ export class SummonRuntime {
   }
 
   dispose(): void {
+    this.brace?.dispose();
+    this.brace = null;
     this.restoreEnv();
     this.restoreFootHook();
+    this.leaveFrame();
   }
 
   private publish(): void {

@@ -12,6 +12,7 @@ export interface RoamerSnapshot {
   squatT: number; squatNeed: number; squatAmount: number; flightU: number;
   waitT: number; enabled: boolean; completedRoutes: number;
   walkDist: number; dashDist: number; jumpDist: number; routeActions: string[];
+  speedFactor: number;
   vx: number; vz: number; speed: number; targetX: number; targetZ: number;
 }
 
@@ -23,6 +24,7 @@ export class RoamingPlayer {
   private readonly boundsProvider: () => RoamerBounds;
   private readonly rng: () => number;
   private readonly speedScale: number;
+  private readonly speedFactor: number;
   private route: RoutePlan | null = null;
   private actionIndex = 0;
   private actionPhase: 'move' | 'squat' | 'flight' = 'move';
@@ -32,11 +34,13 @@ export class RoamingPlayer {
   private jumpFromX = 0; private jumpFromZ = 0; private jumpFromY = 0; private jumpToY = 0;
   private waitT = 0.2; private vx = 0; private vz = 0;
 
-  constructor(terrain: ChunkTerrain, boundsProvider: () => RoamerBounds, opts: { rng?: () => number; x?: number; z?: number } = {}) {
+  constructor(terrain: ChunkTerrain, boundsProvider: () => RoamerBounds, opts: { rng?: () => number; x?: number; z?: number; speedFactor?: number } = {}) {
     this.terrain = terrain;
     this.boundsProvider = boundsProvider;
     this.rng = opts.rng ?? Math.random;
-    // 橙色玩家速度按海猫真实步速缩放（世界再缩放×0.12），否则海猫永远追不上、只能看到直线走。
+    // Boss 战限速只影响位移耗时，不改变地形尺寸、跳跃高度、可选路线和技能时钟。
+    const factor = opts.speedFactor ?? 0.5;
+    this.speedFactor = Number.isFinite(factor) && factor > 0 ? factor : 0.5;
     this.speedScale = Math.max(0.1, terrain.worldScale);
     this.x = opts.x ?? terrain.cell * 1.5;
     this.z = opts.z ?? terrain.cell * 1.5;
@@ -66,6 +70,7 @@ export class RoamingPlayer {
   goTo(x: number, z: number): RoutePlan | null {
     const r = planRoute(this.terrain, { x: this.x, z: this.z }, { x, z }, { jumpAllowed: true });
     if (r.actions.length === 0) return null;
+    this.waitT = 0;
     this.route = r; this.actionIndex = 0; this.beginAction(r.actions[0]!);
     return r;
   }
@@ -114,7 +119,7 @@ export class RoamingPlayer {
       this.jumpFromX = this.x; this.jumpFromZ = this.z;
       this.jumpFromY = this.surfaceY(this.x, this.z);
       this.jumpToY = this.surfaceY(a.to.x, a.to.z);
-      this.flightDur = Math.min(1.8, Math.max(0.4, a.distance / (11 * Math.max(0.15, this.speedScale))));
+      this.flightDur = Math.max(0.4, a.distance / (11 * Math.max(0.15, this.speedScale))) / this.speedFactor;
       let arc = 1.5 * this.speedScale;
       for (let i = 1; i < 28; i++) {
         const u = i / 28;
@@ -196,8 +201,8 @@ export class RoamingPlayer {
     } else {
       const a = this.route.actions[this.actionIndex];
       if (!a) this.route = null;
-      else if (a.kind === 'walk') this.moveAlong(a, dt, 3.0 * this.speedScale);
-      else if (a.kind === 'dash') this.moveAlong(a, dt, 14.5 * this.speedScale);
+      else if (a.kind === 'walk') this.moveAlong(a, dt, 3.0 * this.speedScale * this.speedFactor);
+      else if (a.kind === 'dash') this.moveAlong(a, dt, 14.5 * this.speedScale * this.speedFactor);
       else this.stepJump(a, dt);
     }
     if (dt > 1e-4) { this.vx = (this.x - px) / dt; this.vz = (this.z - pz) / dt; }
@@ -208,7 +213,7 @@ export class RoamingPlayer {
     const squatAmount = this.kind === 'squat' ? Math.abs(Math.sin(Math.PI * (this.squatT / 0.42))) : 0;
     return {
       x: this.x, z: this.z, groundY: this.groundY, lift: this.lift, y: this.groundY + this.lift,
-      facing: this.facing, kind: this.kind, actionKind: a?.kind ?? 'idle',
+      facing: this.facing, kind: this.kind, speedFactor: this.speedFactor, actionKind: a?.kind ?? 'idle',
       actionIndex: this.actionIndex, actionCount: this.route?.actions.length ?? 0,
       squatT: this.squatT, squatNeed: this.squatNeed, squatAmount,
       flightU: this.actionPhase === 'flight' ? this.actionU : 0,

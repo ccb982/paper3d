@@ -1,3 +1,6 @@
+import { WALKABLE_STEP_HEIGHT } from '../terrain/terrainMap';
+import { HAIMAO_RANGE, type CombatWeapon, type RangedKind } from '../combat/combatArena';
+
 export interface TargetSnapshot {
   x: number; z: number; groundY: number;
   vx: number; vz: number; speed: number;
@@ -11,12 +14,22 @@ export interface Intercept extends ChasePoint {
   eta: number;
   score: number;
   attackNow?: boolean;
+  ranged?: RangedKind;
+  reposition?: boolean;
 }
 
 export const DEFAULT_CHASE_CONFIG = {
   worldScale: 1,
-  stepHeight: 0.5,
-  farJumpDist: 8,
+  stepHeight: WALKABLE_STEP_HEIGHT,
+  farJumpDist: 50,
+  farDashDist: 20,
+  attackRange: HAIMAO_RANGE,
+  rangedMin: 1.05,
+  /** 实验玩家的主动射击距离，接入真实玩家时由武器配置提供。 */
+  playerRange: 50,
+  /** 处于玩家射程内且剑气通畅时，先持剑连续压进，再考虑停下来换弹。 */
+  swordWalkSteps: 32,
+  hopApproach: 1.6,
   dashMin: 2.5,
   hopMax: 5,
   dashMax: 8,
@@ -27,15 +40,16 @@ export const DEFAULT_CHASE_CONFIG = {
   attackLead: 0.16,
   attackDuration: 0.38,
   maxJumpArc: 4,
-  jumpStandOff: 5.5,
+  jumpStandOff: 24,
+  jumpMax: 36,
   predictWalkSpeed: 0.187,
 };
 export type ChaseConfig = typeof DEFAULT_CHASE_CONFIG;
 
 export type ChaseActionKind = ChaseAction['kind'];
 export type ChaseReason =
-  | 'ATTACK' | 'ATTACK_ALIGN' | 'JUMP_HEIGHT_UP' | 'JUMP_HEIGHT_DOWN' | 'JUMP_FAR'
-  | 'HOP_NEAR' | 'HOP_OBSTACLE' | 'DASH_MID' | 'WALK_NEAR' | 'DETOUR' | 'HOLD' | 'RECOVER' | 'WALK_ALIGN';
+  | 'EQUIP' | 'ATTACK' | 'ATTACK_ALIGN' | 'JUMP_HEIGHT_UP' | 'JUMP_HEIGHT_DOWN' | 'JUMP_FAR'
+  | 'REPOSITION' | 'HOP_OBSTACLE' | 'DASH_MID' | 'DASH_FAR' | 'WALK_NEAR' | 'DETOUR' | 'HOLD' | 'RECOVER' | 'WALK_ALIGN';
 
 interface OrderBase {
   from: ChasePoint;
@@ -48,11 +62,11 @@ interface OrderBase {
 interface Directed extends OrderBase { to: ChasePoint; endYaw: number }
 
 export type JumpAction = Directed & { kind: 'jump' | 'hop'; arcHeight: number };
-export type TurnAction = Directed & { kind: 'turn'; turnDelta: number };
-export type AttackAction = Directed & { kind: 'attack' };
+export type EquipAction = Directed & { kind: 'equip'; weapon: 'knife' | 'bomb' };
+export type AttackAction = Directed & { kind: 'attack'; ranged?: RangedKind; lead: number };
 export type ChaseAction =
-  | JumpAction | TurnAction | AttackAction
-  | (Directed & { kind: 'walk'; stepYaw: number })
+  | JumpAction | AttackAction | EquipAction
+  | (Directed & { kind: 'walk'; stepYaw: number; wave?: AttackAction })
   // 冲刺只有派发条件，没有目标坐标、终点朝向或路线。
   | (OrderBase & { kind: 'dash' });
 
@@ -89,7 +103,9 @@ export interface ChaseCapabilities {
   canHop: boolean;
   canDash: boolean;
   canTurn: boolean;
+  /** 近战触及距离。远程招式另按各自的射程、弹速和地形判断。 */
   weaponReach: number;
+  ranged?: { preferred: RangedKind; ready: boolean; weapon: CombatWeapon; walking?: boolean };
   attackDuration?: number;
   attackLead?: number;
 }

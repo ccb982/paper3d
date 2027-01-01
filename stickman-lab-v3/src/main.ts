@@ -27,7 +27,7 @@ import type { LimbEntity } from './core/combat/limbEntities';
 import { ARM_BODY_KEYS, restVisualQuatOf, invQuatOf } from './core/skeleton';
 import { SummonRuntime, type SummonKind } from './core/summonRuntime';
 import { applyHandPose, applyArmPose, BOMB_RADIUS, palmPoint, propAnchor, guardPose, holdPose, reachPose, relaxedPose, mixPose, pose, type ArmPose } from './core/combat/handPoses';
-import { ATTACK_SPECS, CombatArena, type AttackKind, type AttackSpec, type CombatWeapon } from './core/combat/combatArena';
+import { ATTACK_SPECS, HAIMAO_RANGE, type RangedKind, CombatArena, type AttackKind, type AttackSpec, type CombatWeapon } from './core/combat/combatArena';
 import { CombatDirector } from './core/combat/combatDirector';
 import { combatArmPoses, combatTorsoPose } from './core/combat/combatArmPoses';
 import { resetJumpHome } from './core/squatStance';
@@ -48,7 +48,7 @@ import type { WalkCycleResult } from './core/walkServo/walkCycle';
 import type { WalkState } from './core/walkServo/walkCommand';
 import { randomWalkStream, singleArcCheck, walkPace, type WalkCheck } from './walkCheck';
 import { seededRandom } from './seededRandom';
-import type { ChaseAction, ChaseDecision, ChaseInput } from './core/chase/chaseTypes';
+import type { ChaseInput } from './core/chase/chaseTypes';
 import type { PilotHost } from './core/chase/haimaoPilot';
 import type { Stage0State } from './core/servo/pipelineTypes';
 import { standingReady } from './core/standServo/standingReady';
@@ -56,11 +56,12 @@ import { GroundSupport, canStand, needsJump, pointAt, groundAt, recoveryPoint } 
 import { Flight } from './core/chase/flight';
 import { DashAttack } from './core/chase/dashAttack';
 import { SkillCooldowns } from './core/chase/skills';
+import { preferredRanged } from './core/chase/ranged';
 import { DASH } from './core/chase/dashMotion';
 import { ChaseWarning } from './render/chaseWarning';
 import { FrameClock } from './frameClock';
 import { ActionWatchdog } from './core/chase/actionWatchdog';
-import { jumpPoint } from './core/chase/chasePlanner';
+import { ChasePath } from './render/chasePath';
 
 const q = new URLSearchParams(location.search);
 const GRAV_OFF = q.get('grav') === 'off';
@@ -220,6 +221,7 @@ async function boot(): Promise<void> {
 
   const support = new GroundSupport();
   const cooldowns = new SkillCooldowns();
+  let nextRanged: RangedKind = 'swordWave';
   const watchdog = new ActionWatchdog();
   let jumpFlight: Flight | null = null;
   function clearJumpFlight(): void {
@@ -250,23 +252,13 @@ async function boot(): Promise<void> {
   type HeldProp = { kind: SummonKind; hand: 'l' | 'r'; group: THREE.Group };
   let heldProp: HeldProp | null = null;
   let bombAim = 0;
-  let combatArmOverride: { l: ArmPose | null; r: ArmPose | null } | null = null;
-  let combatTorsoOverride: { twist: number; pitch: number } | null = null;
   let combatAttackHand: 'l' | 'r' = 'r';
+  let wavesWithSword = 0;
+  let stepsWithSword = 0;
   let combatArena: CombatArena | null = null;
   let combatDirector: CombatDirector | null = null;
-  let combatAttackAnim: { kind: AttackKind; spec: AttackSpec; t: number; aim: { x: number; z: number }; origin: { x: number; z: number; yaw: number }; targetId: number } | null = null;
-  let combatFx: Array<{ mesh: THREE.Mesh | THREE.Line; age: number; life: number; kind: 'ring' | 'slash' | 'explosion' | 'dash' | 'hit'; grow: number; fade: number; baseScale?: number }> = [];
-  let combatTargetMeshes = new Map<number, THREE.Group>();
-  let combatProjectileMeshes = new Map<number, THREE.Mesh>();
-  let combatPredictRing: THREE.Mesh | null = null;
-  let combatAutoBtn: HTMLButtonElement | null = null;
   let combatHudLine = '';
-  let combatLastAt = 0;
   let combatApproachActive = false;
-  let combatApproachBtn: HTMLButtonElement | null = null;
-  let combatTurnTarget = 0;
-  let combatTurnStartedAt = -1;
   type SquatReqName = 'squat' | 'squatdown' | 'jump';
   let pendingSquat: SquatReqName | null = null;
   let pendingSquatBtn: HTMLButtonElement | null = null;
@@ -279,8 +271,9 @@ async function boot(): Promise<void> {
   const probeOn = __ENV.SQC_BROWSER_PROBE === '1';
   const probeFrames: Array<Record<string, number | string>> = [];
   if (probeOn) {
-    (globalThis as { __SQC_PROBE?: { frames: Array<Record<string, number | string>>; clear: () => void } }).__SQC_PROBE = {
+    (globalThis as { __SQC_PROBE?: { frames: Array<Record<string, number | string>>; clear: () => void; readonly viewer: Viewer } }).__SQC_PROBE = {
       frames: probeFrames,
+      get viewer() { return viewer; },
       clear: () => { probeFrames.length = 0; },
     };
   }
@@ -729,23 +722,28 @@ async function boot(): Promise<void> {
         const part = def.part;
         const tex = armorTexLoader.load(part.file);
         tex.colorSpace = THREE.SRGBColorSpace;
-        let texUse = tex;
         const uv = def.plateUv;
         if (uv) {
-          texUse = tex.clone();
-          texUse.needsUpdate = true;
-          texUse.repeat.set(uv.width, uv.height);
-          texUse.offset.set(uv.x, uv.y);
+          tex.repeat.set(uv.width, uv.height);
+          tex.offset.set(uv.x, uv.y);
         }
         const w = part.bw * sim.sk.px2m;
         const h = part.bh * sim.sk.px2m * (uv ? uv.height : 1);
-        const mat = new THREE.MeshBasicMaterial({ map: texUse, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+        const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
         mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
       }
       mesh.renderOrder = 500 + idx;
       entityVisualPose(e, tmpPos, tmpQ);
       const snapPos = tmpPos.clone();
       const snapQuat = tmpQ.clone();
+      const f = summonRt?.frame;
+      if (f) {
+        const q = new THREE.Quaternion().setFromAxisAngle(tmpPropUp, f.yaw);
+        snapPos.applyQuaternion(q);
+        snapPos.x += f.x;
+        snapPos.z += f.z;
+        snapQuat.premultiply(q);
+      }
       mesh.position.copy(snapPos);
       mesh.quaternion.copy(snapQuat);
       viewer.actor.add(mesh);
@@ -777,6 +775,15 @@ async function boot(): Promise<void> {
           const u = Math.max(0, Math.min(1, t / armorRt.convergeDur));
           const s = u * u * (3 - 2 * u);
           entityVisualPose(f.entity, tmpArmorPos, tmpArmorQuat);
+          // 使用同一条转向曲线汇合各块护甲，显形那一帧已经与站立骨架同向。
+          if (armorRt.turn) {
+            const { targetX, targetZ } = armorRt.opts;
+            const rotation = tmpPropQuat.setFromAxisAngle(tmpPropUp, armorRt.turn * (s - 1));
+            tmpArmorPos.x -= targetX; tmpArmorPos.z -= targetZ;
+            tmpArmorPos.applyQuaternion(rotation);
+            tmpArmorPos.x += targetX; tmpArmorPos.z += targetZ;
+            tmpArmorQuat.premultiply(rotation);
+          }
           mesh.position.lerpVectors(f.scatterPos, tmpArmorPos, s);
           mesh.position.y += Math.sin(Math.PI * s) * 0.08;
           mesh.quaternion.copy(f.scatterQuat).slerp(tmpArmorQuat, s);
@@ -833,27 +840,65 @@ async function boot(): Promise<void> {
     }
     return g;
   };
-  const clearHeldProp = (): void => {
+  // 仅用于各自拥有几何体与材质的道具和战斗特效，角色共用的贴图不在这里释放。
+  function disposeVisual(obj: THREE.Object3D): void {
+    obj.removeFromParent();
+    obj.traverse(o => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      if (Array.isArray(m.material)) for (const mat of m.material) mat.dispose();
+      else m.material?.dispose();
+    });
+  }
+  const detachHeldProp = (): HeldProp | null => {
+    const prop = heldProp;
+    heldProp = null;
     sim.heldLoad = null;
     if (bombAim !== 0) {
       bombAim = 0;
       for (const sg of ['spine1', 'spine2', 'spine3'] as const) control.manual.clearAngle(sg, 1);
     }
-    if (!heldProp) return;
-    viewer.actor.remove(heldProp.group);
-    heldProp.group.traverse((o) => {
-      const m = o as THREE.Mesh;
-      m.geometry?.dispose();
-      const mat = m.material;
-      if (Array.isArray(mat)) for (const x of mat) x.dispose();
-      else mat?.dispose();
-    });
-    heldProp = null;
+    return prop;
   };
+  const clearHeldProp = (): void => {
+    const prop = detachHeldProp();
+    if (prop) disposeVisual(prop.group);
+  };
+  const discarded: Array<{ group: THREE.Group; velocity: THREE.Vector3; landed: number }> = [];
+  function discardHeldProp(): void {
+    if (!heldProp) return;
+    syncPropMesh();
+    const prop = detachHeldProp()!;
+    viewer.scene.attach(prop.group);
+    const yaw = combatYaw();
+    discarded.push({ group: prop.group, landed: 0,
+      velocity: new THREE.Vector3(-Math.sin(yaw) * 2, 1.5, -Math.cos(yaw) * 2) });
+    control.manual.clear();
+  }
+  function updateDiscarded(dt: number): void {
+    for (let i = discarded.length - 1; i >= 0; i--) {
+      const item = discarded[i]!, g = item.group;
+      if (!item.landed) {
+        g.position.addScaledVector(item.velocity, dt);
+        item.velocity.y -= dt * 9.81;
+        g.rotateX(8 * dt);
+        const floor = groundAt(terrainMap, g.position.x, g.position.z) + 0.04;
+        if (g.position.y > floor) continue;
+        g.position.y = floor;
+        g.rotation.set(Math.PI / 2, 0, Math.atan2(item.velocity.x, item.velocity.z));
+        item.landed = sim.clock;
+      }
+      const opacity = Math.min(1, 1.6 - (sim.clock - item.landed) * 2);
+      if (opacity <= 0) { disposeVisual(g); discarded.splice(i, 1); }
+      else if (opacity < 1) g.traverse(o => {
+        if (o instanceof THREE.Mesh) { o.material.transparent = true; o.material.opacity = opacity; }
+      });
+    }
+  }
   const syncPropMesh = (): void => {
     if (!heldProp) return;
     const g = heldProp.group;
-    g.visible = summonRt?.phase !== 'crouch';
+    g.visible = summonRt?.phase !== 'crouch' && summonRt?.phase !== 'brace';
     if (!g.visible) return;
     viewer.armFrames.propAnchor(sim, heldProp.kind, heldProp.hand, g.position);
     if (summonRt?.phase === 'conjure') {
@@ -899,18 +944,6 @@ async function boot(): Promise<void> {
       applyHandPose(control.manual, p.kind, p.hand, p.hand === 'l' ? 'r' : 'l', 'guard');
       for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
         control.manual.setAngle(sg, 1, bombAim / 3, 140, 12);
-      }
-    }
-    const cov = combatArmOverride as { l: ArmPose | null; r: ArmPose | null } | null;
-    if (cov) {
-      if (cov.l) applyArmPose(control.manual, 'l', cov.l);
-      if (cov.r) applyArmPose(control.manual, 'r', cov.r);
-    }
-    const tov = combatTorsoOverride as { twist: number; pitch: number } | null;
-    if (tov) {
-      for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
-        control.manual.setAngle(sg, 1, tov.twist / 3, 260, 22);
-        control.manual.setAngle(sg, 2, tov.pitch / 3, 180, 16);
       }
     }
     // 物理负载使用当前刚体的掌心，显示滤波只作用于网格。
@@ -1103,12 +1136,13 @@ async function boot(): Promise<void> {
     summonRt = null;
     setActive(null);
   };
-  const startSummonRequest = (kind: SummonKind, btn: HTMLButtonElement): void => {
-    if (summonRt || armorRt || dashRt || squatRt || jumpFlight) { console.log('[SUMMON] busy'); return; }
+  const startSummonRequest = (kind: SummonKind, btn: HTMLButtonElement | null, inPlace = false): boolean => {
+    if (summonRt || armorRt || dashRt || squatRt || jumpFlight || combatDirector?.active) return false;
     const c0 = new Float64Array(3);
     sim.body.com(c0);
-    if (sim.controller !== control || c0[1]! < 0.82) { console.log('[SUMMON] need standing'); return; }
-    clearHeldProp();
+    if (sim.controller !== control || c0[1]! < 0.82) return false;
+    discardHeldProp();
+    wavesWithSword = stepsWithSword = 0;
     pendingJumpAfterCurrent = false;
     queuedJumpAt = -1;
     jumpAwaitStand = false;
@@ -1123,7 +1157,9 @@ async function boot(): Promise<void> {
     delete (globalThis as { __SQC_DASH_STATE?: unknown }).__SQC_DASH_STATE;
     const ho = __ENV.SQC_SUMMON_HAND === 'l' || __ENV.SQC_SUMMON_HAND === 'r'
       ? __ENV.SQC_SUMMON_HAND as 'l' | 'r' : undefined;
-    const rt = new SummonRuntime(sim, control, { kind, ...(kind === 'bomb' && ho ? { hand: ho } : {}) });
+    const rt = new SummonRuntime(sim, control, inPlace
+      ? { kind, hand: 'r', inPlace, crouchP: 0.7, descentT: 0.7, conjureT: 0.4, grabT: 0.16, riseT: 0.95, holdT: 0.25 }
+      : { kind, hand: ho });
     const group = makePropMesh(kind);
     group.visible = false;
     viewer.actor.add(group);
@@ -1132,6 +1168,7 @@ async function boot(): Promise<void> {
     setActive(btn);
     console.log(`[SUMMON] start ${kind} hand=${rt.hand}`);
     rt.start();
+    return true;
   };
 
   const finishReassembleRequest = (): void => {
@@ -1166,11 +1203,12 @@ async function boot(): Promise<void> {
     }
     if (upperGravityZero) setUpperGravityZero(false);
     combatDirector?.reset();
-    combatAttackAnim = combatArmOverride = combatTorsoOverride = null;
-    combatApproachActive = combatTorsoWasApplied = combatWasAttacking = false;
-    combatTurnStartedAt = combatLowerIdleAt = combatChargeLastPulse = -99;
-    combatAimTarget = combatTurnTarget = combatAimTwist = bombAim = 0;
+    combatApproachActive = false;
+    combatLowerIdleAt = combatChargeLastPulse = -99;
+    bombAim = 0;
     combatAttackHand = 'r';
+    nextRanged = 'swordWave';
+    wavesWithSword = stepsWithSword = 0;
     if (combatChargeBeam) combatChargeBeam.visible = false;
     if (combatPredictMarker) combatPredictMarker.visible = false;
     walking = freePlan = freeStream = null;
@@ -1184,8 +1222,7 @@ async function boot(): Promise<void> {
     pilotState = haimaoPilot.getState();
     chaseDirector.reset();
     chaseAwaitStand = chaseEnabled;
-    clearChaseOverlay();
-    lastChaseDrawKey = '';
+    chasePath.clear();
     chaseLockRing.visible = false;
     rebuildSim();
     if (dashButton) dashButton.textContent = '冲刺（蹲姿保持→蹲姿虚空飞行→撞墙/子弹/倒地结束）';
@@ -1200,16 +1237,15 @@ async function boot(): Promise<void> {
     }
     const p = combatRobotPos();
     const at = recoveryPoint(terrainMap, p, support.standingY);
-    const player = roamer.getState();
-    const dx = player.x - at.x, dz = player.z - at.z;
-    const yaw = chaseEnabled && Math.hypot(dx, dz) > 0.01 ? Math.atan2(-dz, dx) : 0;
+    const yaw = chaseEnabled ? combatYaw() : 0;
+    const face = chaseEnabled ? () => roamer : undefined;
     console.log(`[REASSEMBLE] ${cause} at (${at.x.toFixed(2)}, ${at.z.toFixed(2)})`);
     buildArmorFragments(at.x, at.z);
     for (const f of armorFragments) f.snapPos.y += support.y - at.y;
     resetActorActions();
     support.reset(terrainMap, at);
     viewer.showTextures = false;
-    armorRt = new ReassembleRuntime(sim, control, { targetX: at.x, targetZ: at.z, yaw, cause });
+    armorRt = new ReassembleRuntime(sim, control, { targetX: at.x, targetZ: at.z, yaw, face, cause });
     armorRt.start();
     setActive(btn);
   };
@@ -1224,7 +1260,10 @@ async function boot(): Promise<void> {
     // 每次真正消费一个物理拍后调用。即使执行器漏掉 advance，也能退出，暂停时不计时。
     if (!advanced) return observe('clock', '物理时钟');
     if (armorRt) return observe(armorRt, '重组', armorRt.phase);
-    if (dashRt instanceof DashAttack) return observe(dashRt, '冲刺', dashRt.motion.phase);
+    if (dashRt instanceof DashAttack) {
+      const m = dashRt.motion;
+      return observe(dashRt, '冲刺', m.phase === 'approach' ? '接近/' + Math.floor(m.travelled / 5) : m.phase);
+    }
     if (jumpFlight) return observe(jumpFlight, actionNames[jumpFlight.action.kind], jumpFlight.phase);
     if (control.walkActive) return observe('walk/' + control.walkId + '/' + control.walkStepsDone, '行走');
     if (combatDirector?.active) return observe(combatDirector.active, '攻击', combatDirector.active.released ? '收招' : '起手');
@@ -1593,6 +1632,7 @@ async function boot(): Promise<void> {
         viewer.showTextures = true;
         resetActorActions();
         cooldowns.reset();
+        nextRanged = 'swordWave';
         control.resetToDefaultStand();
         support.reset(terrainMap, combatRobotPos());
         resetRoamer();
@@ -1619,11 +1659,15 @@ async function boot(): Promise<void> {
   function combatWrap(a: number): number { return Math.atan2(Math.sin(a), Math.cos(a)); }
   function combatYaw(): number {
     const ti = sim.body.indexByKey.get('torso');
-    return ti === undefined ? 0 : worldAngles(sim.body.bodies[ti]!.rotation())[1];
+    const yaw = ti === undefined ? 0 : worldAngles(sim.body.bodies[ti]!.rotation())[1];
+    return combatWrap(yaw + (summonRt?.frame?.yaw ?? 0));
   }
   function combatRobotPos(): { x: number; y: number; z: number } {
     const c = new Float64Array(3); sim.body.com(c);
-    return { x: c[0]!, y: c[1]!, z: c[2]! };
+    const f = summonRt?.frame;
+    if (!f) return { x: c[0]!, y: c[1]!, z: c[2]! };
+    const dx = c[0]!, dz = c[2]!, cs = Math.cos(f.yaw), sn = Math.sin(f.yaw);
+    return { x: f.x + cs * dx + sn * dz, y: c[1]!, z: f.z - sn * dx + cs * dz };
   }
   const combatColors = [0xff5a3c, 0xffb020, 0x36c5f0, 0xd95bff];
   const combatTargetVisuals = new Map<number, { group: THREE.Group; mat: THREE.MeshBasicMaterial; radius: number; color: number }>();
@@ -1635,12 +1679,7 @@ async function boot(): Promise<void> {
   let combatChargeBeam: THREE.Mesh | null = null;
   let combatChargeLastPulse = -99;
   let combatLowerIdleAt = -99;
-  let combatAimTwist = 0;
-  let combatAimTarget = 0;
-  let combatTorsoWasApplied = false;
-  let combatWasAttacking = false;
   let combatLastHpText = '';
-  let combatLastLogAt = 0;
 
   function combatSpawnBallVisual(ball: { id: number; color: number; radius: number }): void {
     if (combatTargetVisuals.has(ball.id)) return;
@@ -1670,7 +1709,7 @@ async function boot(): Promise<void> {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
     const mesh = new THREE.Mesh(new THREE.RingGeometry(radius * 0.78, radius, 32), mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, y, z);
+    mesh.position.set(x, groundAt(terrainMap, x, z) + y, z);
     viewer.scene.add(mesh);
     combatFxList.push({ obj: mesh, mat, age: 0, life, grow: 1.35, fade: 1 });
   }
@@ -1696,7 +1735,7 @@ async function boot(): Promise<void> {
     for (const L of layers) {
       const mat = new THREE.MeshBasicMaterial({ color: L.color, transparent: true, opacity: L.opacity, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
       const mesh = new THREE.Mesh(new THREE.RingGeometry(L.inner, L.outer, 40, 1, -0.95, L.sweep), mat);
-      mesh.position.set(fx, 1.02, fz);
+      mesh.position.set(fx, support.y + 1.02, fz);
       mesh.rotation.order = 'YXZ';
       mesh.rotation.y = yaw;
       mesh.rotation.z = L.tilt;
@@ -1709,7 +1748,7 @@ async function boot(): Promise<void> {
       const rr = radius * (0.72 + 0.08 * (k % 3));
       const px = origin.x + Math.cos(yaw) * (0.5 + Math.cos(a) * rr);
       const pz = origin.z - Math.sin(yaw) * (0.5 + Math.cos(a) * rr) - Math.sin(yaw) * 0;
-      const py = 1.02 + Math.sin(a) * rr * 0.8;
+      const py = support.y + 1.02 + Math.sin(a) * rr * 0.8;
       combatFxSphere(px, py, pz, k % 2 ? 0xffffff : color, 0.035, 0.22, 0.7, 0.85, 0.05 + k * 0.012);
     }
   }
@@ -1720,12 +1759,12 @@ async function boot(): Promise<void> {
     const midX = (from.x + to.x) / 2, midZ = (from.z + to.z) / 2;
     const mat = new THREE.MeshBasicMaterial({ color: 0x54e6ff, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending });
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, len, 8, 1, true), mat);
-    mesh.position.set(midX, 0.55, midZ);
+    mesh.position.set(midX, support.y + 0.55, midZ);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx / len, 0, dz / len));
     viewer.scene.add(mesh);
     combatFxList.push({ obj: mesh, mat, age: 0, life: 0.28, grow: 1.0, fade: 1.5 });
     combatFxRing(to.x, to.z, 0x54e6ff, 1.0, 0.32);
-    combatFxSphere(midX, 0.6, midZ, 0x8ff4ff, 0.45, 0.24, 1.6);
+    combatFxSphere(midX, support.y + 0.6, midZ, 0x8ff4ff, 0.45, 0.24, 1.6);
   }
 
   function combatSpawnProjectileVisual(p: { id: number; kind: 'swordWave' | 'bomb' }): void {
@@ -1761,7 +1800,7 @@ async function boot(): Promise<void> {
     if (ev.type === 'hit' && ev.hit) {
       const h = ev.hit;
       combatFxRing(h.x, h.z, 0xffd166, Math.max(0.32, 0.22 + h.damage * 0.008), 0.26);
-      combatFxSphere(h.x, 0.25, h.z, 0xfff0b0, 0.12, 0.18, 2.4);
+      combatFxSphere(h.x, groundAt(terrainMap, h.x, h.z) + 0.25, h.z, 0xfff0b0, 0.12, 0.18, 2.4);
       combatLastHpText = `最近命中: ${h.kind} -${h.damage} → 靶${h.targetId} HP ${h.hp}/${h.maxHp}${h.killed ? '（击杀）' : ''}`;
     } else if (ev.type === 'kill' && ev.x !== undefined && ev.z !== undefined) {
       combatFxRing(ev.x, ev.z, 0xffffff, 0.7, 0.45);
@@ -1771,24 +1810,24 @@ async function boot(): Promise<void> {
       const rad = ev.radius ?? 0.6;
       combatFxRing(ev.x ?? 0, ev.z ?? 0, color, rad, kind === 'bombThrow' ? 0.55 : 0.34);
       if (kind === 'bombThrow') {
-        const ex = ev.x ?? 0, ez = ev.z ?? 0;
-        combatFxSphere(ex, 0.38, ez, 0xff5a1f, 0.42, 0.55, 3.0, 0.65);
-        combatFxSphere(ex, 0.42, ez, 0xffb347, 0.3, 0.42, 2.6, 0.75);
-        combatFxSphere(ex, 0.5, ez, 0xfff3b0, 0.2, 0.28, 2.0, 0.9);
+        const ex = ev.x ?? 0, ez = ev.z ?? 0, y = groundAt(terrainMap, ex, ez);
+        combatFxSphere(ex, y + 0.38, ez, 0xff5a1f, 0.42, 0.55, 3.0, 0.65);
+        combatFxSphere(ex, y + 0.42, ez, 0xffb347, 0.3, 0.42, 2.6, 0.75);
+        combatFxSphere(ex, y + 0.5, ez, 0xfff3b0, 0.2, 0.28, 2.0, 0.9);
         combatFxRing(ex, ez, 0xffd166, rad * 0.8, 0.46, 0.08);
         combatFxRing(ex, ez, 0xff7b2e, rad, 0.62, 0.05);
         for (let k = 0; k < 10; k++) {
           const a = (k / 10) * Math.PI * 2 + 0.3;
           const speed = 1.1 + (k % 3) * 0.45;
           const v = new THREE.Vector3(Math.cos(a) * speed, 0.9 + (k % 4) * 0.35, Math.sin(a) * speed);
-          combatFxSphere(ex, 0.25, ez, k % 2 ? 0xffd166 : 0xff7b2e, 0.055, 0.5, 0.35, 0.95, 0.02, v);
+          combatFxSphere(ex, y + 0.25, ez, k % 2 ? 0xffd166 : 0xff7b2e, 0.055, 0.5, 0.35, 0.95, 0.02, v);
         }
       }
     }
   }
 
   const combatWalkBtn = document.querySelector<HTMLButtonElement>('[data-act="walkapp"]');
-  combatArena = new CombatArena({ autoRespawn: true });
+  combatArena = new CombatArena({ autoRespawn: true, groundAt: (x, z) => groundAt(terrainMap, x, z) });
   const combatHost = {
     getPose: () => { const p = combatRobotPos(); return { x: p.x, z: p.z, yaw: combatYaw() }; },
     getHand: (kind: 'knife' | 'bomb' | 'none') => {
@@ -1797,13 +1836,20 @@ async function boot(): Promise<void> {
       const p = palmPoint(sim, 'r');
       return { x: p[0], y: p[1] + support.y, z: p[2] };
     },
-    getWeapon: (): CombatWeapon => heldProp ? (heldProp.kind === 'knife' ? 'knife' : 'bomb') : 'none',
-    consumeBomb: (): void => { if (heldProp?.kind === 'bomb') clearHeldProp(); },
+    getWeapon: (): CombatWeapon => summonRt ? 'none' : heldProp?.kind ?? 'none',
+    consumeBomb: (id: number): void => {
+      if (heldProp?.kind !== 'bomb') return;
+      const bomb = detachHeldProp()!;
+      viewer.scene.attach(bomb.group);
+      combatProjectileVisuals.set(id, bomb.group);
+    },
     canAct: (): boolean => baseState() === 'stand' && !dashEnded
       && !control.walkActive && !control.singleLegActive && !control.standTurnBusy
       && !summonRt && !armorRt && !dashRt && !squatRt && !jumpFlight
       && ((globalThis as { __SQC_STAND_V2_ACTIVE?: number }).__SQC_STAND_V2_ACTIVE ?? 0) === 1
       && (chaseEnabled || combatLowerIdleAt < 0 || sim.clock - combatLowerIdleAt >= 1.0),
+    canFireWalking: (): boolean => control.walkActive && !control.standTurnBusy
+      && !summonRt && !armorRt && !dashRt && !squatRt && !jumpFlight,
     isTurning: (): boolean => control.standTurnBusy || control.walkActive,
     turnTo: (deltaYaw: number): void => {
       control.actions.abort(); control.actions.idleEnabled = false;
@@ -1817,17 +1863,15 @@ async function boot(): Promise<void> {
       if (ok) { combatApproachActive = true; setActive(combatWalkBtn); }
     },
     stopApproach: (): void => { if (control.walkActive) control.stopWalk(); combatApproachActive = false; setActive(null); },
-    onAttackStart: (kind: AttackKind, spec: AttackSpec, aim: { x: number; z: number }): void => {
-      const o = combatRobotPos();
-      if (heldProp?.kind === 'bomb') combatAttackHand = heldProp.hand;
-      combatAttackAnim = { kind, spec, t: 0, aim: { x: aim.x, z: aim.z }, origin: { x: o.x, z: o.z, yaw: combatYaw() }, targetId: 0 };
-    },
+    onAttackStart: (): void => { combatAttackHand = heldProp?.hand ?? 'r'; },
     onAttackRelease: (kind: AttackKind, spec: AttackSpec, aim: { x: number; z: number }): void => {
+      if (kind === 'swordWave') wavesWithSword++;
+      if (kind === 'bombThrow') nextRanged = 'swordWave';
       const o = combatRobotPos(); const yaw = combatYaw();
       if (kind === 'punch' || kind === 'elbow' || kind === 'swordSlash') {
         const col = kind === 'swordSlash' ? 0x8ff4ff : kind === 'elbow' ? 0xffb020 : 0xffe08a;
         combatFxArc({ x: o.x, z: o.z }, yaw, Math.min(1.45, spec.areaRadius), col);
-        combatFxSphere(aim.x, 0.9, aim.z, col, 0.12, 0.2, 2.0);
+        combatFxSphere(aim.x, groundAt(terrainMap, aim.x, aim.z) + 0.9, aim.z, col, 0.12, 0.2, 2.0);
         combatFxRing(aim.x, aim.z, col, spec.areaRadius, 0.4, 0.035);
         combatFxRing(aim.x, aim.z, 0xffffff, spec.areaRadius * 0.96, 0.28, 0.04);
       } else if (kind === 'dashImpact') {
@@ -1836,10 +1880,14 @@ async function boot(): Promise<void> {
       } else if (kind === 'swordWave') {
         combatFxArc({ x: o.x, z: o.z }, yaw, 1.38, 0x66efff);
         combatFxRing(o.x, o.z, 0x8ff4ff, 0.75, 0.42, 0.05);
-        combatFxSphere(o.x + Math.cos(yaw) * 0.65, 1.02, o.z - Math.sin(yaw) * 0.65, 0xc9fbff, 0.22, 0.28, 2.4, 0.8);
+        combatFxSphere(o.x + Math.cos(yaw) * 0.65, support.y + 1.02, o.z - Math.sin(yaw) * 0.65, 0xc9fbff, 0.22, 0.28, 2.4, 0.8);
       }
     },
-    onAttackEnd: (): void => { combatAttackAnim = null; if (!heldProp) control.manual.clear(); },
+    onAttackEnd: (): void => {
+      sim.combatArmsActive = false;
+      control.setCombatTorsoTwist(0);
+      if (!heldProp) control.manual.clear();
+    },
     onCombatEvent: combatHandleEvent,
   };
   combatDirector = new CombatDirector(combatHost, combatArena);
@@ -1895,6 +1943,7 @@ async function boot(): Promise<void> {
   let roamRandom = seededRandom(checkSeed);
   const roamer = new RoamingPlayer(terrainMap, roamBounds, {
     x: terrainMap.cell * 4, z: 0, rng: () => roamRandom(),
+    speedFactor: Number(q.get('playerSpeed') ?? 0.5),
   });
   function resetRoamer(): void {
     roamRandom = seededRandom(checkSeed);
@@ -1989,7 +2038,9 @@ async function boot(): Promise<void> {
     if (chaseEnabled) setChaseEnabled(false);
     if (manual) control.stopWalk();
   }
+  const requestedRange = Number(q.get('playerRange'));
   const chaseDirector = new ChaseDirector(terrainMap, {
+    ...(requestedRange > 0 && requestedRange < HAIMAO_RANGE ? { playerRange: requestedRange } : {}),
     worldScale: terrainMap.worldScale, stepHeight: terrainMap.stepHeight,
   });
   const haimaoPilot = new HaimaoPilot();
@@ -1998,23 +2049,23 @@ async function boot(): Promise<void> {
       const t = roamer.getState();
       const target = combatArena?.targets.find(b => b.id === roamCombatTargetId);
       const p = combatRobotPos();
-      const spec = !heldProp ? ATTACK_SPECS.punch : heldProp.kind === 'knife' ? ATTACK_SPECS.swordSlash : ATTACK_SPECS.bombThrow;
+      const weapon = combatHost.getWeapon();
+      nextRanged = preferredRanged(weapon, wavesWithSword, stepsWithSword, Math.hypot(p.x - t.x, p.z - t.z), chaseDirector.cfg);
+      const spec = weapon === 'knife' ? ATTACK_SPECS.swordSlash : ATTACK_SPECS.punch;
+      const ready = !!combatDirector && !combatDirector.active && combatDirector.cooldown <= 0;
       return {
         target: { x: t.x, z: t.z, groundY: t.groundY, vx: t.vx, vz: t.vz, speed: t.speed, alive: !!target?.alive },
         caps: { canAttack: true, canJump: cooldowns.ready('jump', sim.clock), canHop: cooldowns.ready('hop', sim.clock),
-          canDash: cooldowns.ready('dash', sim.clock), canTurn: true, weaponReach: spec.maxRange,
+          canDash: cooldowns.ready('dash', sim.clock), canTurn: true, weaponReach: weapon === 'bomb' ? 0 : spec.maxRange,
+          ranged: { preferred: nextRanged, ready, weapon, walking: control.walkActive },
           attackDuration: spec.duration, attackLead: spec.windup },
         robot: { x: p.x, z: p.z, y: support.standingY, yaw: combatYaw(), notReadyReason: robotDirectorSafetyReason(),
-          canStartAttack: !!combatDirector && combatDirector.cooldown <= 0 },
+          canStartAttack: ready },
       };
     },
     readyReason: () => robotMoveReadyReason(),
     busy: () => control.walkActive || control.singleLegActive || control.standTurnBusy || !!squatRt || !!dashRt
       || !!armorRt || !!summonRt || !!jumpFlight || jumpAwaitStand || !!combatDirector?.active,
-    startTurn: action => {
-      jumpFlight = new Flight(sim, control, action, support);
-      return true;
-    },
     startWalk: (firstYaw, handoff) => {
       if (!walkRow) return false;
       let stepYaw = firstYaw;
@@ -2022,6 +2073,7 @@ async function boot(): Promise<void> {
         count: null,
         readYaw: () => stepYaw,
         onHandoff: () => {
+          if (heldProp?.kind === 'knife') stepsWithSword++;
           const next = handoff();
           if (next === null) return false;
           stepYaw = next;
@@ -2037,19 +2089,32 @@ async function boot(): Promise<void> {
     stopWalk: () => { if (ownsWalk('chase')) control.stopWalk(); },
     startJump: action => {
       if (squatRt || jumpFlight || dashRt || !cooldowns.start(action.kind, sim.clock)) return false;
+      // 小跳是持剑走步的过障衔接。保留手里的剑，落地后可直接续走和出招。
+      if (action.kind !== 'hop' || heldProp?.kind !== 'knife') discardHeldProp();
       jumpFlight = new Flight(sim, control, action, support);
       return true;
     },
     startDash: () => {
       if (dashRt || squatRt || jumpFlight || !cooldowns.start('dash', sim.clock)) return false;
+      discardHeldProp();
       dashRt = new DashAttack(sim, control, {
-        player: () => combatArena?.targets.find(t => t.id === roamCombatTargetId && t.alive) ?? null,
-        clear: (p, next) => !needsJump(terrainMap, { x: p.x, z: p.z, y: support.standingY },
+        player: () => {
+          const t = combatArena?.targets.find(t => t.id === roamCombatTargetId && t.alive);
+          if (!t) return null;
+          return { x: t.x, y: t.y, z: t.z, vx: t.vx, vz: t.vz, viewX: Math.sin(roamer.facing), viewZ: Math.cos(roamer.facing) };
+        },
+        floor: p => groundAt(terrainMap, p.x, p.z),
+        baseY: () => support.y,
+        canSee: (boss, player) => terrainMap.lineOfSight(
+          { ...player, y: roamer.groundY + roamer.lift + terrainMap.worldScale * 1.57 },
+          { ...boss, y: support.y + 0.85 }, 0.04).visible,
+        clear: (p, next) => !needsJump(terrainMap, pointAt(terrainMap, p.x, p.z),
           pointAt(terrainMap, next.x, next.z)),
         travel: (p, attacking) => {
           const tile = pointAt(terrainMap, p.x, p.z);
-          if (tile.y !== support.standingY && Math.abs(tile.y - support.standingY) <= terrainMap.stepHeight + 1e-6
-            && canStand(terrainMap, tile)) support.reset(terrainMap, p);
+          if (tile.y !== support.standingY && canStand(terrainMap, tile)) {
+            if (!attacking || Math.abs(tile.y - support.standingY) <= terrainMap.stepHeight + 1e-6) support.changeLevel(tile.y, 0.16);
+          }
           return attacking && !!combatArena?.resolveDashContact(roamCombatTargetId,
             { x: p.x, y: support.y, z: p.z }, terrainMap.stepHeight);
         },
@@ -2057,13 +2122,11 @@ async function boot(): Promise<void> {
       dashRt.start();
       return true;
     },
-    startAttack: a => combatDirector?.tryStartAttackOn(roamCombatTargetId, a.to,
-      heldProp?.kind === 'bomb' ? ATTACK_SPECS.bombThrow.windup : heldProp ? ATTACK_SPECS.swordSlash.windup : ATTACK_SPECS.punch.windup) ?? false,
+    startEquip: a => startSummonRequest(a.weapon, null, true),
+    startAttack: a => combatDirector?.tryStartAttackOn(roamCombatTargetId, a.to, a.lead, a.ranged) ?? false,
   };
   const warning = new ChaseWarning(viewer.scene);
-  const chaseOverlay = new THREE.Group();
-  chaseOverlay.name = 'chase-algorithm-overlay';
-  viewer.scene.add(chaseOverlay);
+  const chasePath = new ChasePath(viewer.scene);
 
   // 紫色为按净步距估计的路线中心，青色为实测重心轨迹。两条线复用缓冲区。
   const freeArcOverlay = new THREE.Group();
@@ -2147,7 +2210,6 @@ async function boot(): Promise<void> {
   chaseLockRing.renderOrder = 26;
   chaseLockRing.visible = false;
   viewer.scene.add(chaseLockRing);
-  let lastChaseDrawKey = '';
   let roamCombatTargetId = -1;
   let pilotState = haimaoPilot.getState();
   /** 橙色巡游玩家在战斗层的移动目标适配：每帧同步位置/速度，不显示球靶网格。 */
@@ -2287,19 +2349,55 @@ async function boot(): Promise<void> {
     reseed: (seed?: number): number => terrainReseed(seed),
   };
   (globalThis as { __TERRAIN_API?: unknown }).__TERRAIN_API = terrainApi;
+  const playerFireButton = buttons.find(b => b.dataset.act === 'playerFire');
+  function shotWindow() {
+    const player = combatArena?.targets.find(t => t.id === roamCombatTargetId);
+    const p = combatRobotPos();
+    const distance = Math.hypot(roamer.x - p.x, roamer.z - p.z);
+    const torso = sim.limbs.get('torso');
+    const from = { x: roamer.x, y: roamer.groundY + roamer.lift + terrainMap.worldScale * 1.3, z: roamer.z };
+    const to = { x: p.x, y: p.y + support.y, z: p.z };
+    const canFire = !!player?.alive && !!torso?.alive && !armorRt && timeScale > 0
+      && distance <= chaseDirector.cfg.playerRange && terrainMap.lineOfSight(from, to, 0.04).visible;
+    return { distance, canFire, torso, from, to };
+  }
+
+  /** 实验场玩家只在主动操作时开火。复用现有的躯干护甲受击接口。 */
+  function playerFire(): boolean {
+    const { canFire, torso, from, to } = shotWindow();
+    if (!canFire || !torso) return false;
+    torso.hit(10);
+    const mat = new THREE.LineBasicMaterial({ color: 0xff7a1a, transparent: true });
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(
+      [new THREE.Vector3().copy(from), new THREE.Vector3().copy(to)]), mat);
+    viewer.scene.add(line);
+    combatFxList.push({ obj: line, mat, age: 0, life: 0.22, grow: 1, fade: 1 });
+    combatFxSphere(to.x, to.y, to.z, 0xff7a1a, 0.14, 0.3, 1.8);
+    return true;
+  }
+
   const roamApi = {
+    fire: playerFire,
     state: () => roamer.getState(),
     enable: (on: boolean) => setRoamEnabled(!!on),
     toggle: () => setRoamEnabled(!roamEnabled),
     goTo: (x: number, z: number) => { const r = roamer.goTo(x, z); return r ? { actions: r.actions.map(a => ({ kind: a.kind, distance: +a.distance.toFixed(2), squats: a.squats ?? 0 })) } : null; },
     teleport: (x: number, z: number) => { roamer.teleport(x, z); return roamer.getState(); },
+    lookAt: (x: number, z: number) => {
+      if (Number.isFinite(x) && Number.isFinite(z)) roamer.facing = Math.atan2(x - roamer.x, z - roamer.z);
+      return roamer.facing;
+    },
   };
   (globalThis as { __ROAM_API?: unknown }).__ROAM_API = roamApi;
   const chaseApi = {
-    state: () => ({ enabled: chaseEnabled, clock: sim.clock, cooldowns: cooldowns.remaining(sim.clock), watchdog: watchdog.state, decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
+    state: () => ({ enabled: chaseEnabled, clock: sim.clock,
+      playerHp: combatArena?.targets.find(b => b.id === roamCombatTargetId)?.hp,
+      discarded: discarded.length, weapon: combatHost.getWeapon(), summonPhase: summonRt?.phase ?? null, taking: summonRt?.kind ?? null,
+      pathSegments: chasePath.segments, canPlayerFire: shotWindow().canFire, torsoHp: sim.limbs.get('torso')?.hp,
+      attack: combatDirector?.active?.kind ?? null, nextRanged, stepsWithSword, wavesWithSword, attackRange: HAIMAO_RANGE, cooldowns: cooldowns.remaining(sim.clock), watchdog: watchdog.state, decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
     enable: (on: boolean) => setChaseEnabled(!!on),
     toggle: () => setChaseEnabled(!chaseEnabled),
-    reset: () => { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.reset(); clearChaseOverlay(); lastChaseDrawKey = ''; return chaseDirector.getSnapshot(); },
+    reset: () => { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.reset(); chasePath.clear(); return chaseDirector.getSnapshot(); },
   };
   (globalThis as { __CHASE_API?: unknown }).__CHASE_API = chaseApi;
   function terrainReseed(nextSeed?: number): number {
@@ -2314,8 +2412,7 @@ async function boot(): Promise<void> {
     roamer.setTerrain(terrainMap);
     chaseDirector.setTerrain(terrainMap);
     support.reset(terrainMap, combatRobotPos());
-    clearChaseOverlay();
-    lastChaseDrawKey = '';
+    chasePath.clear();
     terrainView = buildChunkTerrainView(terrainMap, { radius: 1 });
     viewer.scene.add(terrainView.group);
     terrainView.group.visible = visible;
@@ -2348,7 +2445,7 @@ async function boot(): Promise<void> {
       } catch { /* ignore */ }
     }
   }
-  /** 最近高地块（>0.5m 台阶/高原/遗迹墙/岩柱）中心，作为“跳上去”规划目标。 */
+  /** 最近高地块（超限台阶/高原/遗迹墙/岩柱）中心，作为“跳上去”规划目标。 */
   function terrainHighTarget(): { x: number; z: number } {
     const c = combatRobotPos();
     let best: { x: number; z: number; score: number } | null = null;
@@ -2405,8 +2502,7 @@ async function boot(): Promise<void> {
       pilotState = haimaoPilot.getState();
       chaseDirector.reset();
       chaseLockRing.visible = false;
-      clearChaseOverlay();
-      lastChaseDrawKey = '';
+      chasePath.clear();
     }
     else if (combatDirector?.auto) {
       // 追击模块开启时关闭 CombatDirector 自主选招，只接受 ChaseDirector 的攻击命令。
@@ -2416,19 +2512,13 @@ async function boot(): Promise<void> {
     }
     return chaseEnabled;
   }
-  if (chaseEnabled) setChaseEnabled(true);
-  else { setChaseEnabled(false); setFreeArcEnabled(true); }
+  if (chaseEnabled) {
+    viewer.camAz = 2.55;
+    viewer.camEl = 0.42;
+    viewer.camDist = 7.2;
+    setChaseEnabled(true);
+  } else { setChaseEnabled(false); setFreeArcEnabled(true); }
 
-  function clearChaseOverlay(): void {
-    for (const o of [...chaseOverlay.children]) {
-      chaseOverlay.remove(o);
-      if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
-        o.geometry.dispose();
-        const m = o.material as THREE.Material | THREE.Material[];
-        if (Array.isArray(m)) m.forEach(x => x.dispose()); else m.dispose();
-      }
-    }
-  }
   /** 行走衔接安全门：不要求 1s 站立静置，只要真正回到 stand/双脚已落稳即可接下一步。 */
   function robotMoveReadyReason(): string | null {
     if (pendingSquat || jumpAwaitStand || pendingJumpAfterCurrent || queuedJumpAt >= 0 || jumpFlight) return 'queued_action';
@@ -2447,70 +2537,8 @@ async function boot(): Promise<void> {
     if (p.y < 0.38) return 'fallen';
     return null;
   }
-  function terrainHudRosColor(kind: string): number {
-    return kind === 'jump' ? 0xffb020 : kind === 'hop' ? 0xff9234 : kind === 'walk' ? 0x4ade80 : kind === 'attack' ? 0xff4d4f : 0xfde047;
-  }
-  function drawChaseAction(a: ChaseAction, active = true): void {
-    if (a.kind === 'dash') return;
-    const col = terrainHudRosColor(a.kind);
-    const pts: number[] = [];
-    if (a.kind === 'jump' || a.kind === 'hop') {
-      const arc = Math.max(0.2, a.arcHeight ?? 0.8);
-      for (let i = 0; i <= 28; i++) {
-        const u = i / 28;
-        const p = jumpPoint(a.from, a.to, arc, u);
-        pts.push(p.x, p.y + 0.03, p.z);
-      }
-    } else {
-      const n = Math.max(2, Math.ceil(a.distance / Math.max(0.25, terrainMap.cell * 0.5)));
-      for (let i = 0; i <= n; i++) {
-        const u = i / n;
-        const x = a.from.x + (a.to.x - a.from.x) * u, z = a.from.z + (a.to.z - a.from.z) * u;
-        pts.push(x, terrainMap.heightAt(x, z) + 0.04, z);
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: active ? 0.95 : 0.45, depthTest: false }));
-    line.renderOrder = 23; chaseOverlay.add(line);
-    if (!active) return;
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(a.kind === 'jump' ? 0.11 : 0.08, 12, 8), new THREE.MeshBasicMaterial({ color: col }));
-    dot.position.set(a.to.x, a.to.y + 0.1, a.to.z);
-    chaseOverlay.add(dot);
-  }
-  function drawChaseOverlay(dec: ChaseDecision): void {
-    const snap = chaseDirector.getSnapshot();
-    const key = [dec.actionId, dec.type, snap.replanCount, snap.pending.length].join('/');
-    if (key === lastChaseDrawKey) return;
-    lastChaseDrawKey = key;
-    clearChaseOverlay();
-    // 冲刺的黄环和红色攻击范围完全由技能驱动。不要把下轮预测线画成当前落点。
-    if (dec.type === 'dash') return;
-    if (dec.action && dec.type !== 'turn') drawChaseAction(dec.action);
-    for (const order of snap.pending) {
-      if (order.action.kind !== 'turn') drawChaseAction(order.action, false);
-    }
-    const goal = snap.predicted;
-    if (goal && snap.pending[snap.pending.length - 1]?.action.kind !== 'dash') {
-      const marker = new THREE.Mesh(new THREE.RingGeometry(0.27, 0.34, 32),
-        new THREE.MeshBasicMaterial({ color: 0xec4899, side: THREE.DoubleSide, depthTest: false }));
-      marker.rotation.x = -Math.PI / 2;
-      marker.position.set(goal.x, goal.y + 0.04, goal.z);
-      marker.renderOrder = 24;
-      chaseOverlay.add(marker);
-    }
-    if (dec.action?.kind === 'turn') {
-      const from = combatRobotPos(); const r = 0.7;
-      const a0 = -dec.action.turnDelta;
-      const pts: number[] = [];
-      for (let i = 0; i <= 16; i++) { const a = -dec.action.endYaw - a0 * (1 - i / 16); pts.push(from.x + Math.cos(a) * r, terrainMap.heightAt(from.x, from.z) + 0.06, from.z + Math.sin(a) * r); }
-      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.95, depthTest: false }));
-      line.renderOrder = 23; chaseOverlay.add(line);
-    }
-  }
-
   function terrainRunAction(name: string): boolean {
+    if (name === 'playerFire') { playerFire(); return true; }
     if (name === 'roamToggle') { setRoamEnabled(!roamEnabled); return true; }
     if (name === 'chaseToggle') { setChaseEnabled(!chaseEnabled); return true; }
     if (name === 'freeArcToggle') { setFreeArcEnabled(!freeArcEnabled); return true; }
@@ -2552,8 +2580,9 @@ async function boot(): Promise<void> {
     checkActionProgress(dt > 0);
     if (dt <= 0) return;
     checkAutoReassemble(dt);
+    support.advance(dt);
     const st = (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
-    if (st?.feet && !jumpFlight && !armorRt && !dashRt) support.follow(terrainMap, combatRobotPos(), st.feet);
+    if (st?.feet && !jumpFlight && !armorRt && !dashRt && !summonRt) support.follow(terrainMap, combatRobotPos(), st.feet);
     const targetId = ensureRoamCombatTarget();
     const target = combatArena?.targets.find(t => t.id === targetId);
     if (target?.alive) roamer.update(dt);
@@ -2572,7 +2601,8 @@ async function boot(): Promise<void> {
   }
 
   function terrainUpdateFrame(): void {
-    viewer.actor.position.y = support.y;
+    const f = summonRt?.frame;
+    viewer.setActorFrame(f?.x ?? 0, support.y, f?.z ?? 0, f?.yaw ?? 0);
     warning.update(dashRt instanceof DashAttack ? dashRt.motion : null, jumpFlight, support.standingY);
     const c = terrainCharacterQuery();
     terrainView.update(c.x, c.z);
@@ -2584,6 +2614,10 @@ async function boot(): Promise<void> {
     // 橙色巡游玩家（目标，属于被缩放世界；相对 Boss 是正常人体型）
     const alive = !!combatArena?.targets.find(t => t.id === roamCombatTargetId)?.alive;
     const roam = roamer.getState();
+    if (alive && dashRt instanceof DashAttack) {
+      const t = Math.max(0, Math.min(1, (dashRt.motion.elapsed - DASH.crouch) / 1.1));
+      viewer.actionFocus = { x: roam.x, y: roam.y + terrainMap.worldScale, z: roam.z, blend: t * t * (3 - 2 * t) };
+    } else viewer.actionFocus = null;
     roamView.sync(roam, rdt);
     roamView.group.visible = alive;
     const snap = chaseDirector.getSnapshot();
@@ -2591,7 +2625,8 @@ async function boot(): Promise<void> {
     if (rdt > 0 && preview.visible && ownsWalk('free')) updateFreeArcTrail();
     chaseLockRing.visible = !!chaseDec && alive;
     if (chaseDec) {
-      drawChaseOverlay(chaseDec);
+      const active = combatDirector?.active;
+      chasePath.update(terrainMap, snap, { x: c.x, y: support.y, z: c.z }, active && !active.released ? active.aim : undefined);
       chaseLockRing.position.set(roam.x, roam.groundY + 0.04, roam.z);
       chaseLockRing.scale.setScalar(terrainMap.worldScale * (1 + (chaseDec.type === 'attack' ? 0.1 * Math.sin(sim.clock * 9) : 0)));
     }
@@ -2612,7 +2647,7 @@ async function boot(): Promise<void> {
       hud += `海猫追击 · 当前 #${chaseDec.actionId} ${chaseDec.type} · 队列第 ${snap.replanCount} 版 · 完成 ${snap.completed} · 失败 ${snap.failures}\n`;
       if (goal) hud += `拦截点 (${goal.x.toFixed(2)}, ${goal.z.toFixed(2)}) · 提前 ${goal.lead.toFixed(2)} s · 后续 ${routeSeq}\n`;
     } else hud += chaseEnabled ? '海猫追击等待站稳\n' : '海猫追击已关闭\n';
-    hud += `执行层: 模式=${pilotState.mode} ${pilotState.detail} 物理走=${control.walkActive ? 1 : 0} 完成转/走=${pilotState.turns}/${pilotState.walks}` + String.fromCharCode(10);
+    hud += `执行层: 模式=${pilotState.mode} ${pilotState.detail} 物理走=${control.walkActive ? 1 : 0} 已闭步=${pilotState.walks} 其中转弯=${pilotState.turnSteps}` + String.fromCharCode(10);
     terrainHudLine = hud;
     (globalThis as { __SQC_TERRAIN?: unknown }).__SQC_TERRAIN = {
       seed: terrainSeed, seedParams: terrainMap.params, character: c, chunkScene: cs,
@@ -2642,15 +2677,13 @@ async function boot(): Promise<void> {
   function combatClearAll(): void {
     if (!combatArena) return;
     if (combatDirector) { combatDirector.setAuto(false); combatDirector.reset(); }
-    combatArmOverride = null; combatTorsoOverride = null; combatAttackAnim = null; combatWasAttacking = false;
-    combatAimTwist = 0; combatAimTarget = 0; combatTorsoWasApplied = false;
     control.setCombatTorsoTwist(0);
     if (!heldProp) control.manual.clear();
     combatBombTrailAt.clear();
     combatArena.clearTargets();
     for (const [, v] of combatTargetVisuals) viewer.scene.remove(v.group);
     combatTargetVisuals.clear();
-    for (const [, m] of combatProjectileVisuals) viewer.scene.remove(m);
+    for (const [, m] of combatProjectileVisuals) disposeVisual(m);
     combatProjectileVisuals.clear();
     if (combatPredictMarker) combatPredictMarker.visible = false;
     if (combatChargeBeam) combatChargeBeam.visible = false;
@@ -2658,60 +2691,54 @@ async function boot(): Promise<void> {
     combatWaveTrailAt.clear();
   }
 
+  function applyCombatPose(): void {
+    const active = combatDirector?.active;
+    if (!active) return;
+    sim.combatArmsActive = true;
+    const poses = combatArmPoses(active.kind, active.t, active.spec, combatAttackHand);
+    applyArmPose(control.manual, 'l', poses.l);
+    applyArmPose(control.manual, 'r', poses.r);
+    // 行走伺服保留腰部的平衡控制，站定投弹可以借腰发力。
+    control.setCombatTorsoTwist(control.walkActive ? 0 : combatTorsoPose(active.kind, active.t, active.spec).twist);
+  }
+
   function combatUpdateFrame(dt: number): void {
     if (!combatArena || !combatDirector) return;
     const simDt = Math.min(0.1, Math.max(0, dt));
+    updateDiscarded(simDt);
     const lowerNow = control.walkActive || control.singleLegActive || control.standTurnBusy
       || !!summonRt || !!armorRt || !!dashRt || !!squatRt || !!jumpFlight;
     if (lowerNow) combatLowerIdleAt = sim.clock;
-    combatAimTwist = 0; combatAimTarget = 0;
     const active = combatDirector.active;
-    let attackTwist = 0;
-    if (active) {
-      const poses = combatArmPoses(active.kind, active.t, active.spec, combatAttackHand);
-      attackTwist = combatTorsoPose(active.kind, active.t, active.spec).twist;
-      combatArmOverride = { l: poses.l, r: poses.r };
-      applyArmPose(control.manual, 'l', poses.l);
-      applyArmPose(control.manual, 'r', poses.r);
-      combatWasAttacking = true;
-    } else if (combatWasAttacking) {
-      combatWasAttacking = false;
-      combatArmOverride = null;
-      if (!heldProp) control.manual.clear();
-    }
-    // 挥砍/投弹蓄力时把转腰量叠加给站立伺服 qRef（kp/kd 与右正反馈不停），不覆盖脊柱。
-    combatTorsoOverride = null;
-    control.setCombatTorsoTwist(attackTwist);
-
     // 蓄力剑气：光束锁定预瞄点 + 蓄能火星/光环；释放瞬间转成挥砍弧光与月牙剑气。
     const charging = !!active && active.kind === 'swordWave' && !active.released;
     if (combatChargeBeam) {
       if (charging && active) {
         const u = Math.min(1, active.t / Math.max(0.01, active.spec.windup));
         const hand = combatHost.getHand('knife');
-        const aim = { x: active.aim.x, y: 0.96, z: active.aim.z };
+        const aim = { x: active.aim.x, y: groundAt(terrainMap, active.aim.x, active.aim.z) + 0.96, z: active.aim.z };
         const dx = aim.x - hand.x, dy = aim.y - hand.y, dz = aim.z - hand.z;
         const len = Math.hypot(dx, dy, dz) || 0.1;
         const mid = new THREE.Vector3((hand.x + aim.x) / 2, (hand.y + aim.y) / 2, (hand.z + aim.z) / 2);
         const dir = new THREE.Vector3(dx / len, dy / len, dz / len);
         combatChargeBeam.position.copy(mid);
         combatChargeBeam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-        const rad = 0.012 + 0.024 * u + 0.006 * Math.sin(sim.clock * 34);
+        const rad = 0.006 + 0.009 * u + 0.002 * Math.sin(sim.clock * 34);
         combatChargeBeam.scale.set(rad, len, rad);
         const m = combatChargeBeam.material as THREE.MeshBasicMaterial;
-        m.opacity = 0.2 + 0.65 * u + 0.12 * Math.sin(sim.clock * 28);
+        m.opacity = 0.15 + 0.35 * u + 0.07 * Math.sin(sim.clock * 28);
         combatChargeBeam.visible = true;
         if (sim.clock - combatChargeLastPulse > Math.max(0.065, 0.15 - 0.09 * u)) {
           combatChargeLastPulse = sim.clock;
           const o = combatRobotPos();
-          combatFxSphere(hand.x, hand.y, hand.z, 0xbffaff, 0.06 + 0.14 * u, 0.3, 1.8, 0.55 + 0.4 * u);
-          combatFxSphere(hand.x, hand.y, hand.z, 0x4fe8ff, 0.12 + 0.22 * u, 0.35, 1.5, 0.3 + 0.25 * u);
+          combatFxSphere(hand.x, hand.y, hand.z, 0xbffaff, 0.025 + 0.04 * u, 0.18, 1.4, 0.4 + 0.3 * u);
+          combatFxSphere(hand.x, hand.y, hand.z, 0x4fe8ff, 0.045 + 0.07 * u, 0.22, 1.4, 0.18 + 0.16 * u);
           combatFxRing(o.x, o.z, 0x54e6ff, 0.5 + 0.7 * u, 0.32, 0.045);
           combatFxRing(aim.x, aim.z, 0x8ff4ff, 0.32 + 0.2 * u, 0.34, 0.05);
           for (let k = 0; k < 3; k++) {
             const a = sim.clock * 7.5 + k * 2.1;
-            const rr = 0.26 + 0.3 * u;
-            combatFxSphere(hand.x + Math.cos(a) * rr, hand.y + Math.sin(a * 1.3) * rr * 0.6, hand.z + Math.sin(a) * rr, 0xd8fdff, 0.035 + 0.03 * u, 0.24, 0.5, 0.85);
+            const rr = 0.13 + 0.15 * u;
+            combatFxSphere(hand.x + Math.cos(a) * rr, hand.y + Math.sin(a * 1.3) * rr * 0.6, hand.z + Math.sin(a) * rr, 0xd8fdff, 0.018 + 0.016 * u, 0.24, 0.5, 0.85);
           }
         }
       } else {
@@ -2760,7 +2787,7 @@ async function boot(): Promise<void> {
           combatFxSphere(p.x, p.y, p.z, 0xff6b2b, 0.13, 0.3, 0.35, 0.35);
         }
       } else {
-        mesh.lookAt(p.tx, 0.95, p.tz);
+        mesh.lookAt(p.tx, p.ty, p.tz);
         const u = Math.min(1, p.t / Math.max(0.05, p.duration));
         mesh.scale.setScalar(0.9 + 0.35 * Math.sin(u * Math.PI * 0.9) + 0.06 * Math.sin(p.t * 32));
         const lastTrail = combatWaveTrailAt.get(p.id) ?? -99;
@@ -2772,7 +2799,7 @@ async function boot(): Promise<void> {
       }
     }
     for (const [id, mesh] of [...combatProjectileVisuals.entries()]) {
-      if (!liveProj.has(id)) { viewer.scene.remove(mesh); combatProjectileVisuals.delete(id); combatBombTrailAt.delete(id); combatWaveTrailAt.delete(id); }
+      if (!liveProj.has(id)) { disposeVisual(mesh); combatProjectileVisuals.delete(id); combatBombTrailAt.delete(id); combatWaveTrailAt.delete(id); }
     }
     // 命中/爆炸特效
     for (let i = combatFxList.length - 1; i >= 0; i--) {
@@ -2788,21 +2815,16 @@ async function boot(): Promise<void> {
       fx.obj.scale.setScalar(sc);
       fx.mat.opacity = Math.max(0, (1 - u * u) * (fx.baseOpacity ?? 0.75));
       if (fx.spin) fx.obj.rotation.y += fx.spin * simDt;
-      if (u >= 1) { viewer.scene.remove(fx.obj); combatFxList.splice(i, 1); }
+      if (u >= 1) { disposeVisual(fx.obj); combatFxList.splice(i, 1); }
     }
     if (combatPredictMarker) {
-      const origin = combatDirector.snapshot().originX !== undefined ? { x: combatHost.getPose().x, z: combatHost.getPose().z } : { x: 0, z: 0 };
-      const ball = combatArena.nearestAlive(origin);
-      const showPred = !!ball && (combatDirector.auto || combatDirector.actionType !== 'idle');
-      combatPredictMarker.visible = showPred;
-      if (ball && showPred) {
-        const originPose = combatHost.getPose();
-        const lead = combatDirector.active ? (combatDirector.active.aim ? combatDirector.active.predictedT : 0.25) : 0.35;
-        const p = combatArena.predict(ball, lead);
-        combatPredictMarker.position.set(p.x, 0.04, p.z);
+      const ball = combatDirector.active ? null : combatArena.nearestAlive(combatHost.getPose());
+      const p = active?.aim ?? (ball && combatDirector.auto ? combatArena.predict(ball, 0.35) : null);
+      combatPredictMarker.visible = !!p;
+      if (p) {
+        combatPredictMarker.position.set(p.x, groundAt(terrainMap, p.x, p.z) + 0.04, p.z);
         const m = combatPredictMarker.material as THREE.MeshBasicMaterial;
         m.color.setHex(combatDirector.actionType === 'attack' ? 0xffd166 : 0x54e6ff);
-        void originPose;
       }
     }
     const snap = combatDirector.snapshot();
@@ -3173,6 +3195,7 @@ ${jointDump().join('\n')}`;
     if (stepRemain > 0) stepRemain -= steps;
     for (let i = 0; i < steps; i++) {
       if (heldProp && !summonRt) maintainHeldProp();
+      applyCombatPose();
       if (DRIVE_OFF) sim.driveEnabled = false;
       if (summonRt) {
         summonRt.step();
@@ -3269,39 +3292,79 @@ ${jointDump().join('\n')}`;
     'com-speed': '等待减速', 'body-tilt': '等待身体回正', 'feet-tilt': '等待脚掌放平', settling: '确认稳定',
   };
   const actionNames = {
-    jump: '大跳', hop: '小跳', dash: '冲刺', turn: '转身', attack: '攻击', walk: '走一步',
-    hold: '等待', recover: '恢复',
+    jump: '大跳', hop: '小跳', dash: '冲刺', attack: '攻击', walk: '走一步',
+    hold: '等待', recover: '恢复', equip: '取物',
   };
   function chaseSummary(): string {
     const snap = chaseDirector.getSnapshot();
     const player = combatArena?.targets.find(b => b.id === roamCombatTargetId);
     const cd = cooldowns.remaining(sim.clock);
     const remaining = (s: number) => s > 0 ? (Math.ceil(s * 10) / 10).toFixed(1) + 's' : '就绪';
-    const queued = snap.pending.slice(-3).reverse().map(o => actionNames[o.action.kind]).join(' → ');
+    // 界面合并相邻的步子，实际队列仍然逐步取出。提前显示下一次过障和落地后的行动。
+    const queued: string[] = [];
+    let i = snap.pending.length - 1;
+    while (i >= 0 && queued.length < 3) {
+      const { action } = snap.pending[i--]!;
+      if (action.kind === 'walk') {
+        let count = 1;
+        while (i >= 0) {
+          const next = snap.pending[i]!.action;
+          if (next.kind !== 'walk' || next.wave) break;
+          count++;
+          i--;
+        }
+        queued.push((action.wave ? '出剑走' : '走') + count + '步');
+      } else if (action.kind === 'hop') queued.push('小跳' + action.distance.toFixed(1) + 'm');
+      else if (action.kind === 'equip') queued.push(action.weapon === 'knife' ? '取剑' : '取弹');
+      else if (action.kind === 'attack' && action.ranged) queued.push(ATTACK_SPECS[action.ranged].label);
+      else queued.push(actionNames[action.kind]);
+    }
     let phase = snap.decision ? actionNames[snap.decision.type] : '准备';
+    if (snap.active?.action?.kind === 'walk' && snap.active.action.stepYaw) phase = '弧线行走';
+    if (summonRt) {
+      const label = { brace: '收脚', crouch: '下蹲', conjure: '升起', grab: '抓握', rise: '起身', settle: '站稳', done: '完成' };
+      phase = (summonRt.kind === 'knife' ? '取剑' : '取弹') + ' · ' + label[summonRt.phase];
+    }
     if (armorRt) phase = (armorRt.opts.cause === 'stuck' ? '卡死重组' : '重组') + (armorRt.phase === 'scatter' ? ' · 散开' : ' · 汇合');
     if (dashRt instanceof DashAttack) {
       const m = dashRt.motion;
-      const label = { crouch: '悬浮深蹲', charge: '蓄力', approach: '贴地接近', aim: '锁定', strike: '冲撞',
+      const flight = { flyover: '飞越头顶', front: '降至前方', show: '正面示警' }[m.stage];
+      const label = { crouch: '悬浮深蹲', charge: '蓄力', approach: flight, aim: '锁定', strike: '冲撞',
         brake: '刹停', settle: '收招', ended: '结束' }[m.phase];
       const wait = m.phase === 'aim' ? DASH.aim - m.time : DASH.windup - m.elapsed;
       phase = '冲刺 · ' + label + (wait > 0 ? ' ' + remaining(wait) : '');
     }
-    if (jumpFlight && jumpFlight.action.kind !== 'turn') {
+    if (jumpFlight) {
       const { action, elapsed, timing, phase: stage } = jumpFlight;
       const label = { crouch: '下蹲', charge: '蓄力', launch: '蹬地', air: '腾空',
         land: '缓冲', settle: '站稳', done: '结束' }[stage];
       phase = actionNames[action.kind] + ' · ' + label
         + (elapsed < timing.windup ? ' ' + remaining(timing.windup - elapsed) : '');
     }
+    const attacking = combatDirector?.active;
+    if (attacking) {
+      const left = attacking.spec.windup - attacking.t;
+      phase = (control.walkActive ? '行走 · ' : '') + attacking.spec.label + (left > 0 ? ' ' + remaining(left) : ' · 收招');
+    }
     const hp = player ? player.hp + '/' + player.maxHp : '—';
+    const shooting = shotWindow();
+    const range = chaseDirector.cfg.playerRange;
+    if (playerFireButton) {
+      playerFireButton.disabled = !shooting.canFire;
+      playerFireButton.textContent = '玩家反击 · ' + range + 'm';
+    }
     const goal = snap.predicted;
     return [
       '海猫追击   ' + sim.clock.toFixed(1) + 's    玩家 ' + hp,
-      phase,
+      '距离 ' + shooting.distance.toFixed(1) + 'm   射程  海猫 ' + HAIMAO_RANGE + 'm / 玩家 ' + range + 'm',
+      phase + '   已走 ' + pilotState.walks + ' 步',
       '冲刺 ' + remaining(cd.dash) + '   大跳 ' + remaining(cd.jump) + '   小跳 ' + remaining(cd.hop),
-      '待执行   ' + (queued || '—') + (snap.pending.length > 3 ? ' …' : ''),
-      goal ? '拦截点   (' + goal.x.toFixed(1) + ', ' + goal.z.toFixed(1) + ')' : '',
+      '远冲 >' + chaseDirector.cfg.farDashDist + 'm   大跳 >' + chaseDirector.cfg.farJumpDist + 'm   近冲 2.5–8m',
+      dashRt instanceof DashAttack
+        ? '离地 ' + dashRt.motion.lift.toFixed(1) + 'm   飞越 → 正面示警 → 冲撞'
+        : '待执行   ' + (queued.join(' → ') || '—') + (i >= 0 ? ' …' : ''),
+      '黄线 当前步   青线 后续路线   粉虚线 瞄准',
+      '躯干护甲 ' + (shooting.torso?.hp ?? 0) + (goal ? '    拦截点 (' + goal.x.toFixed(1) + ', ' + goal.z.toFixed(1) + ')' : ''),
     ].join('\n') + '\n';
   }
 
