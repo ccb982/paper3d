@@ -16,6 +16,7 @@ try{
   const m=window.__ppMode(),r=m.raster,phys=m.entities.physics,player=m.player;
   const {locateChest}=await import('/src/systems/world/WorldChests.ts');
   const {locateRelay}=await import('/src/systems/world/RelayField.ts');
+  const {RELAY_DAMAGED_TOP}=await import('/src/entity/RelayBeacons.ts');
   const {physicalSurfaceTopAt,queryStaticObstaclesInto}=await import('/src/services/physics/StaticObstacleRegistry.ts');
   m.finishDock();const p=player.position;
   const rx=Math.floor(p.x/120),rz=Math.floor(p.z/120);
@@ -40,7 +41,7 @@ try{
    for(let k=0;k<30;k++)m.charClamp.update(player,1/60);
    return {type,ground:n.y,expected:n.y+h,surface,standing,placement,feet:p.y,body:!!e?.rigidBody,kind:e?.kind};
   };
-  return [inspect(m.relay,nc,'relay',3.16),inspect(m.chests,cc,'chest',cc.opened?.68:.8875)];
+  return [inspect(m.relay,nc,'relay',RELAY_DAMAGED_TOP),inspect(m.chests,cc,'chest',cc.opened?.68:.8875)];
  });
  console.log('Actual generated sites',summary);
  for(const s of summary){assert.ok(s.body&&s.kind==='structure',JSON.stringify(s));for(const key of ['surface','standing','placement','feet'])assert.ok(Math.abs(s[key]-s.expected)<.03,JSON.stringify(s));}

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildRelayModel } from './RelayBeaconModel';
 import type { RelayNode } from '../systems/world/RelayRepair';
 import type {EntityManager} from './EntityManager';
 import {FixedSiteBody,type SiteBox} from './FixedSiteBody';
@@ -10,38 +10,18 @@ const RELAY_BOXES:readonly SiteBox[]=[
   {x:0,y:1.825,z:0,hx:.62,hy:1.335,hz:.62}, // column and antenna, top 3.16
 ];
 
-/** 所有信标复用一套外壳和灯带。交互锚点在地面，信号菱形在天线顶部。 */
-function shell(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  function add(g: THREE.BufferGeometry, color: number, y: number, x = 0, z = 0, rot = 0) {
-    const geo = g.toNonIndexed();
-    g.dispose();
-    geo.translate(x,y,z).rotateY(rot);
-    const tint = new THREE.Color(color);
-    const rgb = new Float32Array(geo.attributes.position.count * 3);
-    for (let i=0;i<rgb.length;i+=3) tint.toArray(rgb,i);
-    geo.setAttribute('color',new THREE.BufferAttribute(rgb,3));
-    parts.push(geo);
-  }
-  const dark = 0x223447, light = 0xc3d6da;
-  add(new THREE.CylinderGeometry(.86,1.12,.5,8),dark,.08);
-  add(new THREE.CylinderGeometry(.7,.8,.2,8),light,.39);
-  add(new THREE.CylinderGeometry(.31,.48,2.55,8),dark,1.65);
-  for (let i=0;i<4;i++) {
-    const a = i*Math.PI/2;
-    add(new THREE.BoxGeometry(.34,1.7,.28),light,1.32,.51,0,a);
-    add(new THREE.BoxGeometry(.4,.2,.33),0xe8a236,1.87,.51,0,a);
-    add(new THREE.BoxGeometry(.19,1.2,.17),dark,2.47,.5,0,a);
-    add(new THREE.BoxGeometry(.23,.28,.22),light,3.02,.5,0,a);
-  }
-  add(new THREE.CylinderGeometry(.44,.32,.14,8),light,2.94);
-  const merged = mergeGeometries(parts)!;
-  parts.forEach(g=>g.dispose());
-  return merged;
-}
+// The damaged mast is genuinely shorter; keep collision aligned with the model.
+export const RELAY_DAMAGED_TOP=2.25;
+const DAMAGED_BOXES:readonly SiteBox[]=[
+  {x:0,y:.16,z:0,hx:.98,hy:.33,hz:.98},
+  {x:0,y:1.37,z:0,hx:.49,hy:RELAY_DAMAGED_TOP-1.37,hz:.49},
+  {x:.68,y:1.71,z:.07,hx:.31,hy:.54,hz:.29}, // detached, leaning antenna housing
+];
 
 export class RelayBeacons {
-  private body = shell();
+  private intactBody = buildRelayModel('intact');
+  private damagedBody = buildRelayModel('damaged');
+  private warningLamp = new THREE.BoxGeometry(.15,.10,.065);
   private lamp = new THREE.CylinderGeometry(.46,.46,.23,8);
   private diamond = new THREE.OctahedronGeometry(.42);
   private edge = new THREE.TorusGeometry(.68,.052,4,4);
@@ -54,13 +34,17 @@ export class RelayBeacons {
   constructor(private scene: THREE.Scene,private em:EntityManager) {}
   private create() {
     const group = new THREE.Group();
+    const body = new THREE.Mesh(this.damagedBody,this.alloy);
+    body.name='relay-damaged-body';
+    const warning=new THREE.Mesh(this.warningLamp,this.amber);
+    warning.position.set(.03,1.36,-.60);
     const band = new THREE.Mesh(this.lamp, this.amber);
     band.position.y = 2.48;
     const gem = new THREE.Mesh(this.diamond, this.amber);
     const edge = new THREE.Mesh(this.edge, this.amber);
-    group.add(new THREE.Mesh(this.body,this.alloy),band,gem,edge);
+    group.add(body,warning,band,gem,edge);
     this.scene.add(group);
-    return { group, band, gem, edge, solid:new FixedSiteBody(this.em) };
+    return { group, body, warning, band, gem, edge, solid:new FixedSiteBody(this.em) };
   }
   update(nodes: readonly RelayNode[], working: RelayNode | undefined, dt: number) {
     this.t += dt;
@@ -73,15 +57,24 @@ export class RelayBeacons {
       let v = this.groups.get(n.id);
       if (!v) { v = this.create(); this.groups.set(n.id,v); }
       v.group.position.set(n.x,n.y,n.z);
-      v.solid.sync(n.x,n.y,n.z,0,RELAY_BOXES);
+      const online=n.online;
+      v.body.geometry=online?this.intactBody:this.damagedBody;
+      v.body.name=online?'relay-intact-body':'relay-damaged-body';
+      v.solid.sync(n.x,n.y,n.z,0,online?RELAY_BOXES:DAMAGED_BOXES);
+      v.band.visible=online;
+      v.edge.visible=online;
+      // Offline uses a small intermittent warning LED and a reduced beacon marker,
+      // not the intact antenna's illuminated ring.
+      v.warning.visible=!online&&(working===n || Math.sin(this.t*6.5)>.10);
+      v.gem.scale.setScalar(online?1:.54);
       v.band.material = v.edge.material = v.gem.material = n.online ? this.mint : n === working ? this.live : this.amber;
-      v.gem.position.y = v.edge.position.y = 4.33 + Math.sin(this.t*2)*.12;
+      v.gem.position.y = v.edge.position.y = (online?4.33:3.3) + Math.sin(this.t*2)*.12;
       v.gem.rotation.y = this.t * (working===n ? 3 : .7);
       v.edge.rotation.y = this.t * .6;
     }
   }
   dispose() {
     this.update([],undefined,0);
-    for (const obj of [this.body,this.lamp,this.diamond,this.edge,this.alloy,this.amber,this.mint,this.live]) obj.dispose();
+    for (const obj of [this.intactBody,this.damagedBody,this.warningLamp,this.lamp,this.diamond,this.edge,this.alloy,this.amber,this.mint,this.live]) obj.dispose();
   }
 }

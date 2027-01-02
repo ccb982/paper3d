@@ -40,7 +40,8 @@ try{
      for(let i=0;i<30;i++)clamp.update(player,1/60);
      return {h,support,placement,hit:hit?.point.y,solid:!!hit&&em.get(hit.handle)?.kind==='structure',standing:player.position.y,blocks:!!ob&&obstacleBlocksCharacter(ob,p.y+Math.max(0,expected-.9),.8),topNotBlocked:!!ob&&!obstacleBlocksCharacter(ob,p.y+expected,.8)};
    };
-   const node=inspect(n,3.16),closed=inspect(c,.8875);
+   const {RELAY_DAMAGED_TOP}=await import('/src/entity/RelayBeacons.ts');
+   const node=inspect(n,RELAY_DAMAGED_TOP),closed=inspect(c,.8875);
    const nodeBase=physicalSurfaceTopAt(n.x+.8,n.z,n.y);
    const counts=physics.stats();
    for(let i=0;i<15;i++){relay.beacons.update(relay.nodes,undefined,.016);chest.view.update(chest.nodes,.016);}
@@ -53,27 +54,31 @@ try{
    const lidP={x:c.x-.65*Math.sin(yaw),z:c.z-.65*Math.cos(yaw),y:c.y};
    const lid=physicalSurfaceTopAt(lidP.x,lidP.z,lidP.y+1.7);
    const lidRay=physics.castRay({...lidP,y:lidP.y+3},{x:0,y:-1,z:0},4)?.point.y;
-   const openedCount=physics.stats().bodies,expectedOpenedCount=2*(relay.nodes.length+chest.nodes.length);
+   const openedCount=physics.stats().bodies,expectedOpenedCount=3*relay.nodes.length+2*chest.nodes.length;
+   n.online=true;relay.beacons.update(relay.nodes,undefined,0);physics.step();
+   const online=inspect(n,3.16);
+   const onlineCount=physics.stats().bodies;
+   n.online=false;relay.beacons.update(relay.nodes,undefined,0);physics.step();
    // Move a view with terrain change; both collider and height index move together.
    const old=n.y;n.y+=2;relay.beacons.update(relay.nodes,undefined,0);physics.step();
-   const moved=physicalSurfaceTopAt(n.x,n.z,n.y+3.16),movedRay=physics.castRay({x:n.x,y:n.y+5,z:n.z},{x:0,y:-1,z:0},6)?.point.y;
+   const moved=physicalSurfaceTopAt(n.x,n.z,n.y+RELAY_DAMAGED_TOP),movedRay=physics.castRay({x:n.x,y:n.y+5,z:n.z},{x:0,y:-1,z:0},6)?.point.y;
    relay.leave();chest.leave();physics.step();
-   const gone={bodies:physics.stats().bodies,node:physicalSurfaceTopAt(n.x,n.z,n.y+3.16),chest:physicalSurfaceTopAt(c.x,c.z,c.y+.68),ray:physics.castRay({x:c.x,y:c.y+5,z:c.z},{x:0,y:-1,z:0},6)};
+   const gone={bodies:physics.stats().bodies,node:physicalSurfaceTopAt(n.x,n.z,n.y+RELAY_DAMAGED_TOP),chest:physicalSurfaceTopAt(c.x,c.z,c.y+.68),ray:physics.castRay({x:c.x,y:c.y+5,z:c.z},{x:0,y:-1,z:0},6)};
    relay.scan(1,ship,true);chest.scan(1,true);physics.step();
    const restored=physicalSurfaceTopAt(c.x,c.z,c.y+.68);
    relay.dispose();chest.dispose();physics.step();
-   return {node,nodeBase,closed,opened,counts,stable,openedCount,expectedOpenedCount,lid,lidRay,moved,movedRay,old,nY:n.y,nBase:old,cBase:c.y,gone,restored,afterDispose:physics.stats().bodies};
+   return {node,online,onlineCount,damagedTop:RELAY_DAMAGED_TOP,nodeBase,closed,opened,counts,stable,openedCount,expectedOpenedCount,lid,lidRay,moved,movedRay,old,nY:n.y,nBase:old,cBase:c.y,gone,restored,afterDispose:physics.stats().bodies};
  });
  console.log('Site physical support',JSON.stringify(result,null,2));
  const near=(a,b)=>Number.isFinite(a)&&Math.abs(a-b)<.025;
- for(const [rec,y] of [[result.node,result.nBase+3.16],[result.closed,result.cBase+.8875],[result.opened,result.cBase+.68]]){
+ for(const [rec,y] of [[result.node,result.nBase+result.damagedTop],[result.online,result.nBase+3.16],[result.closed,result.cBase+.8875],[result.opened,result.cBase+.68]]){
    for(const k of ['h','support','placement','hit','standing'])assert.ok(near(rec[k],y),k+' '+JSON.stringify(rec));
    assert.ok(rec.solid&&rec.topNotBlocked);
  }
  assert.ok(result.node.blocks&&result.closed.blocks);
- assert.ok(result.stable&&result.openedCount===result.expectedOpenedCount&&near(result.nodeBase,result.nBase+.49));
+ assert.ok(result.stable&&result.openedCount===result.expectedOpenedCount&&result.onlineCount===result.openedCount-1&&near(result.nodeBase,result.nBase+.49));
  assert.ok(near(result.lid,result.cBase+1.7)&&near(result.lidRay,result.cBase+1.7));
- assert.ok(near(result.moved,result.old+2+3.16)&&near(result.movedRay,result.old+2+3.16));
+ assert.ok(near(result.moved,result.old+2+result.damagedTop)&&near(result.movedRay,result.old+2+result.damagedTop));
  assert.deepEqual(result.gone,{bodies:0,node:null,chest:null,ray:null});
  assert.ok(near(result.restored,result.cBase+.68)&&result.afterDispose===0);
  assert.deepEqual(errors,[]);
