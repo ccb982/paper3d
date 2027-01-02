@@ -4,8 +4,8 @@
     "formatVersion": 1,
     "runtimeAbi": 7,
     "coreHash": "a56c5666eca7db6b8fec157c3f3413051bea97219ad768d36a69f32bbf3f16ef",
-    "revision": "a05016cab5e6fbd1d0e855bf01a5dc2450d29bfa44b02351f6b51d7f72bc62c0",
-    "projectChecksum": "631d6a78",
+    "revision": "4b071931d66671756a1467238b5a77f1ea48581256571fb930110efcca1ed8fb",
+    "projectChecksum": "03d1af5b",
     "requiredFeatures": [
       "procedural-groups",
       "shared-cloud",
@@ -124,7 +124,12 @@
       "terrain-aegir-scan",
       "terrain-aegir-echo",
       "terrain-victoria-steam",
-      "terrain-victoria-bell"
+      "terrain-victoria-bell",
+      "terrain-siesta-kindle",
+      "terrain-siesta-lava",
+      "terrain-leithanien-focus",
+      "terrain-leithanien-concord",
+      "terrain-rim-hoist"
     ]
   },
   "project": {
@@ -7351,6 +7356,291 @@
               "opacity": 0.37,
               "shape": 0.34,
               "width": 0.16
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-siesta-kindle",
+        "name": "地形 · 汐斯塔 · 岩孔点火前兆",
+        "tracks": [
+          {
+            "id": "terrain-siesta-kindle-0",
+            "unit": "fault",
+            "start": 0,
+            "life": 1.04,
+            "scale": 0.71,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ef5512",
+              "opacity": 0.96,
+              "shape": 0.64,
+              "width": 0.44,
+              "power": 1.55,
+              "fractal": 0.51
+            }
+          },
+          {
+            "id": "terrain-siesta-kindle-1",
+            "unit": "ring",
+            "start": 0.06,
+            "life": 0.91,
+            "scale": 0.73,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffb14d",
+              "opacity": 0.87,
+              "shape": 1,
+              "width": 0.19,
+              "power": 1.24,
+              "fractal": 0.46
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-siesta-lava",
+        "name": "地形 · 汐斯塔 · 熔流迸泡",
+        "tracks": [
+          {
+            "id": "terrain-siesta-lava-0",
+            "unit": "splash",
+            "start": 0,
+            "life": 0.94,
+            "scale": 0.76,
+            "x": 0,
+            "y": 0.23,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ff6819",
+              "opacity": 0.94,
+              "shape": 0.74,
+              "width": 0.21,
+              "power": 1.05,
+              "fractal": 0.59
+            }
+          },
+          {
+            "id": "terrain-siesta-lava-1",
+            "unit": "chips",
+            "start": 0.19,
+            "life": 0.79,
+            "scale": 0.65,
+            "x": 0,
+            "y": 0.08,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffbe56",
+              "opacity": 0.95,
+              "shape": 0.45,
+              "width": 0.25,
+              "count": 7,
+              "power": 1.24,
+              "blend": "add"
+            }
+          },
+          {
+            "id": "terrain-siesta-lava-2",
+            "unit": "spark",
+            "start": 0,
+            "life": 1.63,
+            "scale": 0.67,
+            "x": 0,
+            "y": 0.08,
+            "angle": -12,
+            "muted": false,
+            "overrides": {
+              "color": "#ffa341",
+              "opacity": 0.87,
+              "count": 5,
+              "shape": 0.68,
+              "width": 0.23,
+              "power": 1.15,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "add"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-leithanien-focus",
+        "name": "地形 · 莱塔尼亚 · 乐庭聚音",
+        "tracks": [
+          {
+            "id": "terrain-leithanien-focus-0",
+            "unit": "helix",
+            "start": 0,
+            "life": 2.93,
+            "scale": 1.04,
+            "x": 0,
+            "y": 0.57,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#c79aff",
+              "opacity": 0.78,
+              "width": 0.112,
+              "shape": 0.27,
+              "power": 1.05
+            }
+          },
+          {
+            "id": "terrain-leithanien-focus-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 2.93,
+            "scale": 0.89,
+            "x": -0.08,
+            "y": -0.13,
+            "angle": 7,
+            "muted": false,
+            "overrides": {
+              "color": "#ffdea2",
+              "opacity": 0.84,
+              "count": 16,
+              "shape": 0.53,
+              "width": 0.22,
+              "power": 1.15,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "add"
+            }
+          },
+          {
+            "id": "terrain-leithanien-focus-2",
+            "unit": "helix",
+            "start": 0.42,
+            "life": 2.47,
+            "scale": 0.73,
+            "x": 0,
+            "y": 0.38,
+            "angle": -7,
+            "muted": false,
+            "overrides": {
+              "color": "#ffdd94",
+              "opacity": 0.65,
+              "width": 0.117,
+              "shape": 0.41,
+              "power": 1.08
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-leithanien-concord",
+        "name": "地形 · 莱塔尼亚 · 终止和弦",
+        "tracks": [
+          {
+            "id": "terrain-leithanien-concord-0",
+            "unit": "ring",
+            "start": 0,
+            "life": 1.35,
+            "scale": 1,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffde9a",
+              "opacity": 0.91,
+              "shape": 1,
+              "width": 0.19,
+              "power": 1.21,
+              "fractal": 0.09
+            }
+          },
+          {
+            "id": "terrain-leithanien-concord-1",
+            "unit": "ring",
+            "start": 0.11,
+            "life": 1.6,
+            "scale": 0.74,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#d7adff",
+              "opacity": 0.71,
+              "shape": 1,
+              "width": 0.38,
+              "power": 1.11,
+              "fractal": 0.21
+            }
+          },
+          {
+            "id": "terrain-leithanien-concord-2",
+            "unit": "spark",
+            "start": 0,
+            "life": 1.53,
+            "scale": 0.81,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#fff2c4",
+              "opacity": 0.83,
+              "count": 16,
+              "shape": 0.61,
+              "width": 0.19,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-rim-hoist",
+        "name": "地形 · 雷姆必拓 · 矿斗扬尘",
+        "tracks": [
+          {
+            "id": "terrain-rim-hoist-0",
+            "unit": "chips",
+            "start": 0,
+            "life": 1.13,
+            "scale": 0.94,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#995332",
+              "opacity": 0.99,
+              "shape": 0.68,
+              "width": 0.39,
+              "count": 12,
+              "power": 0.89
+            }
+          },
+          {
+            "id": "terrain-rim-hoist-1",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 2.11,
+            "scale": 0.94,
+            "x": 0,
+            "y": 0.17,
+            "angle": -21,
+            "muted": false,
+            "overrides": {
+              "color": "#c28d61",
+              "opacity": 0.71,
+              "power": 1,
+              "smokeRise": 0.89,
+              "smokeDensity": 2.05,
+              "count": 8,
+              "width": 0.64
             }
           }
         ]

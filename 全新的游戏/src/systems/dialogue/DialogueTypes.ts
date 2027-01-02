@@ -35,7 +35,7 @@ export interface DialogueChoiceDef {
   text: string;
   /** 结束对话时直接转交给模式。瞬时意图不写入存档。 */
   /** 对话结束交给模式的瞬时意图；space:<id> 进入对应战场子空间（支线/检测）。 */
-  action?: 'rabbit_dps' | 'stay' | `space:${string}`;
+  action?: 'rabbit_dps' | 'stay' | 'open_jurassic_portal' | 'dismiss' | `space:${string}`;
   /** 跳转节点；缺省 = 结束对话 */
   next?: string;
   /** 选项可见/可选条件 */

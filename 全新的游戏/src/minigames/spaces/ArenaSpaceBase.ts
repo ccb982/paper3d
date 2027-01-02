@@ -280,7 +280,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     if(this.input.consumeInventory()&&sys)sys.toggleInventory();
     this.frameZoom=this.input.consumeZoomWheel();
     if(sys?.isInventoryOpen()||sys?.isModalOpen?.())return;
-    this.input.consumeUse(); // F belongs to scenario interactions, not consumable firing.
+    if(this.input.consumeUse())this.onUse(); // F belongs to scenario interactions, not consumable firing.
     const slot=this.input.consumeQuickSlot();
     if(slot&&sys)sys.selectQuickSlot(slot);
     const wheel=this.input.consumeWheel();
@@ -303,6 +303,8 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
       if (cnt) cnt.textContent = v && v.id ? `×${v.count}` : '';
     }
   }
+
+  protected onUse(): void {}
 
   protected resize(): void {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);

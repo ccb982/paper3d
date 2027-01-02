@@ -10,6 +10,7 @@ import { AllyBase } from './AllyBase';
 import { RasterMap } from '../../services/map/RasterMap';
 
 export abstract class AirAlly extends AllyBase {
+  readonly airborne=true;
   /**
    * 平滑追踪（速度越大越跟手）；y 带地面高度钳制 + 正弦漂浮。
    * @param minAir 离地最小高度（跟随态 1.2m 高位悬浮；攻击态 0.5m 俯冲贴脚打）

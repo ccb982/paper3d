@@ -192,6 +192,20 @@ export class SnowField {
     if(!x&&!z)p.corner=version;
     p.loss[z*P+x]=value+Math.sign(value)*(fill-p.refill)*.83;
   }
+  // A hot metre of volcanic rock consumes local snow in the same height
+  // field as footprints. Samples along chunk edges are shared by both meshes.
+  meltVolcanicCell(x:number,z:number){
+    if(!this.active||!this.lowland)return;
+    const cx=Math.floor(x/60),cz=Math.floor(z/60),cd=this.map.getChunkData(cx,cz);
+    if(cd?.presetKey!=='impact')return;
+    const i=ix(x,z,cx,cz);
+    for(let b=0;b<=R;b++)for(let a=0;a<=R;a++){
+      const gx=x*R+a,gz=z*R+b;
+      const loss=this.base(gx/R,gz/R,cd,i)+.022;
+      if(loss>this.read(gx,gz))this.write(gx,gz,loss,false);
+    }
+    this.revision++;
+  }
   private eligible(cd:ChunkData,i:number,x:number,z:number,y:number){
     const cap=cd.caveCap?.[i];
     if(!this.hasCover(cd)||cd.blockTypes[i]===2&&!Number.isFinite(cap))return false;

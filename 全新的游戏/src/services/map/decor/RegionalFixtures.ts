@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {COURT,pithead,recitalCourt,SHEAVE_Y} from './RegionalLandmarks';
 import { InteriorBatch } from './InteriorBatch';
 import type { DeviceKind, RegionalSite } from '../RegionalSites';
 
@@ -110,14 +111,16 @@ function shelter(b:InteriorBatch,key:DeviceKind) {
 // occupy one optional batch so a culled particle never hides the machine state.
 export function deviceBatches(t:RegionalSite){
   const a=batch(),m=batch(),glow=batch(),k=t.kind;
+  const ring=k==='leithanien'?batch():undefined;
   if(!t.bankPost&&(k==='kjerag'||k==='iberia'||k==='victoria'||k==='rim'))shelter(a,k);
-  if(k!=='leithanien'&&k!=='aegir'&&k!=='siesta'&&k!=='winch'&&k!=='cart'){
+  if(k!=='leithanien'&&k!=='aegir'&&k!=='siesta'&&k!=='winch'&&k!=='cart'&&k!=='pithead'){
     const size=t.bankPost?.63:1;
     a.top(0,.024,0,3.39*size,3.31*size,'shade');
     a.vessel(0,0,0,[[0,1.07*size],[.122,1.06*size],[.19,.99*size],[.23,.87*size],[.29,.82*size]],
       [iron,alloy,steel,k==='kjerag'?0x6d6258:brass,iron]);
   }
   switch(k){
+    case 'pithead':pithead(a,m,glow);break;
     case 'survey':case 'rim':
       for(let i=0;i<3;i++){
         const x=.76*Math.sin(i*2*Math.PI/3),z=.76*Math.cos(i*2*Math.PI/3);
@@ -263,11 +266,10 @@ export function deviceBatches(t:RegionalSite){
         a.box(s*.88,.16,.754,1.25,.099,1.6,s>0?0x94769f:0xd2bb8d,'plain');
         a.top(s*.88,.213,.424,.38,s>0?1.17:.51,'plain',coal);
         a.top(s*.88,.214,1.357,.84,.059,'plain',s>0?violet:light);
-        a.top(s*1.18,.026,4.86,.123,6.64,'plain',0x6d5b4b);
-        a.top(s*1.18,.034,4.86,.055,6.64,'plain',gold);
-        a.ribbon(1.18*s,8.13,.92*s,8.36,.041,.172,.015,brass);
-        glow.top(s*1.18,.048,0,.088,1.22,'plain',s<0?light:violet);
+        a.ribbon(1.18*s,1.46,1.46*s,1.87,.091,.119,.14,gold);
+        glow.top(s*1.18,.132,0,.088,1.22,'plain',s<0?light:violet);
       }
+      recitalCourt(a,ring!);
       m.disc(0,1.32,-.392,.414,brass);
       m.disc(0,1.32,-.358,.352,coal);
       m.disc(0,1.32,-.336,.251,violet);
@@ -324,15 +326,18 @@ export function deviceBatches(t:RegionalSite){
       }
       m.disc(0,0,.41,.32,gold);break;
   }
-  return {base:a,mover:m,glow};
+  return {base:a,mover:m,glow,ring};
 }
 
 export function buildFixture(t:RegionalSite){
-  const {base,mover,glow}=deviceBatches(t);
+  const {base,mover,glow,ring}=deviceBatches(t);
   const root=base.finish('regional-'+t.kind)??new THREE.Group();
   const part=mover.finish('moving-part')!;
   const heat=glow.finish('heat');
   if(heat){heat.visible=false;root.add(heat);}
+  const sigil=ring?.finish('recital-stave');
+  if(sigil){sigil.position.set(0,.134,COURT);root.add(sigil);}
+  if(t.kind==='pithead'&&heat){heat.visible=true;heat.position.y=SHEAVE_Y;}
   if(t.kind==='victoria')part.position.y=2.82;
   root.add(part);
   root.rotation.y=Math.atan2(t.dx,t.dz);
@@ -343,7 +348,7 @@ export function buildFixture(t:RegionalSite){
       if(geo.index)geo.setDrawRange(0,geo.index.count*sections/5);
     }
   };
-  return {root,part,heat,exposeFault};
+  return {root,part,heat,exposeFault,sigil};
 }
 export function releaseFixture(root:THREE.Group){
   root.removeFromParent();

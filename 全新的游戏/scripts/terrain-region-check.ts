@@ -10,6 +10,8 @@ import { createBlizzardSnow } from '../src/services/fx/BlizzardView';
 import { BlowingSnow } from '../src/services/fx/BlowingSnow';
 import { winter } from '../src/services/render/BlizzardWeather';
 import { blizzardAt } from '../src/systems/world/Blizzard';
+import { effectSystem,type ActiveEffect } from '../src/services/combat/EffectSystem';
+import { COURT } from '../src/services/map/decor/RegionalLandmarks';
 import { SceneFirePool } from '../src/services/fx/SceneFirePool';
 import { FxRuntime } from '../src/fx';
 import { RasterMap } from '../src/services/map/RasterMap';
@@ -35,19 +37,24 @@ const params=new URLSearchParams(location.search);
 const idx=Math.max(0,regionNames.findIndex(k=>k===params.get('region')));
 const region=regionNames[idx],seed=417;
 const bookmarks=[[-462,322],[338,-634],[-46,342],[358,850],[46,-942],[-566,-846],[278,126],[-822,1054]];
+const pit=region==='rim'&&params.get('pit')==='1';
 const notes=[
  '压实黄土、铁色岩脉和木梁矿棚。勘探杆落地时扬起矿粉。',
  '浅色陶瓷涂层、深色双轨。道岔合闸后观察配重和轨火。',
- '从灰路看向黑曜石，击中岩塞后观察热缝、喷发和冷壳。',
+ '岩孔随机起火。向下连打同一块火山岩两次，观察岩浆外溢和接触伤害。',
  '看风从雪面卷起细雪。点炉六秒后冰屏消融，驿亭仍然可用。',
- '沿铜线辨认乐庭。踏下短键或长键，观察管口与地面的节拍。',
+ '踩键改变移动节拍，或在紫晶法阵中心站稳 3 秒，获得 30 秒攻速加成。',
  '湿岸潮线与引航灯。转灯后观察真实浅滩上的指引。',
  '珠白堤板与冷光水镜。踩板一秒后观察环波和侧向回声。',
  '旧城砖石、雨湿路面与蒸汽。敲钟后观察钟下落尘。'
 ];
 const verbs=['压杆勘探','切轨放行','射击岩塞','点燃暖炉','踩下短键','转动引航灯','踩下感应板','敲响警钟'];
+if(pit){
+  bookmarks[0]=[90,1126];verbs[0]='提起矿斗';
+  notes[0]='沿着轨道走到矿坑边。启动提升机，观察矿斗从下层采掘台上升。';
+}
 const link=(field:string,value:string)=>{const p=new URLSearchParams(location.search);p.set(field,value);return '?'+p;};
-el('title').textContent=regionLabels[idx];el('description').textContent=notes[idx];
+el('title').textContent=pit?'雷姆必拓 · 露天矿场':regionLabels[idx];el('description').textContent=notes[idx];
 for(const [i,k] of regionNames.entries()){
   const b=document.createElement('button');b.textContent=regionLabels[i].split(' · ')[0];
   b.setAttribute('aria-pressed',String(i===idx));b.onclick=()=>location.search=link('region',k);el('region').append(b);
@@ -63,7 +70,7 @@ function choose(){
   raster.ensureData(cx,cz);
   const cd=read(cx,cz);
   const i=Math.floor((wz-cz*60)/4)*15+Math.floor((wx-cx*60)/4);
-  const t=cd?.regionalSites?.find(a=>a.kind===region&&a.index===i);
+  const t=cd?.regionalSites?.find(a=>a.kind===(pit?'pithead':region)&&a.index===i);
   if(!t)throw Error('种子 417 的地区坐标已发生变化，请更新检视点 '+region);
   const offset=t.bankPost?1.42:0;
   return {x:wx+offset*t.dz,z:wz-offset*t.dx,t};
@@ -88,6 +95,8 @@ const fx=new FxRuntime({scene,renderer,studioViewportHeight:()=>canvas.height,st
 const flakes=createBlizzardSnow(),gusts=new BlowingSnow(fx);
 flakes.visible=false;scene.add(flakes);
 const levels=new Map<number,number>(),lighting=new Map<number,TerrainMaterial>();
+const lavaPoint={x:-50.5,z:346.5};
+let dug=false,testingLava=false,refreshFloor:()=>void;
 function addFaces(g:FaceGeometry,mat:T.ShaderMaterial,x:number,z:number){
   const geo=new T.BufferGeometry();
   const pos=TERRAIN_RAW_POSITIONS?g.vertices:(g.vertices16??quantizePositions(g));
@@ -96,7 +105,7 @@ function addFaces(g:FaceGeometry,mat:T.ShaderMaterial,x:number,z:number){
   geo.setAttribute('color',new T.BufferAttribute(g.colors!,4,true));
   geo.setIndex(new T.BufferAttribute(g.indices,1));
   const mesh=new T.Mesh(geo,mat);mesh.frustumCulled=false;
-  mesh.position.set(x*60+30,0,z*60+30);scene.add(mesh);
+  mesh.position.set(x*60+30,0,z*60+30);scene.add(mesh);return mesh;
 }
 function addChunk(x:number,z:number){
   const cd=read(x,z)!;
@@ -108,7 +117,14 @@ function addChunk(x:number,z:number){
   const cfg=buildTileRenderConfig(cd,q.palette);
   const top=new TerrainMaterial(m.albedo,m.lightmap,m.matLow,cfg,true);
   lighting.set(x*1048576+z,top);
-  addFaces(g.top,top,x,z);
+  let floor=addFaces(g.top,top,x,z);
+  if(region==='siesta'&&x===-1&&z===5){
+    refreshFloor=()=>{
+      const geom=computeTableGeometry(read,seed,x,z,cd.levels,null,null,raster.levelAtWorld,false,undefined,4,'none');
+      floor.removeFromParent();floor.geometry.dispose();
+      floor=addFaces(geom.top,top,x,z);
+    };
+  }
   if(g.wall.indices.length)addFaces(g.wall,new WallMaterial(m.albedo,m.lightmap,cfg,true),x,z);
   const buildings=assembleArchitecture(cd).finish();
   if(buildings){buildings.position.set(x*60,0,z*60);scene.add(buildings);}
@@ -120,8 +136,11 @@ function addChunk(x:number,z:number){
   }
 }
 
-const target=new T.Vector3(),fires=new SceneFirePool(),player={position:new T.Vector3(),dead:false};
-const enemy={position:new T.Vector3(),camp:'enemy',entity:{id:1},lifeState:'active'};
+const target=new T.Vector3(),fires=new SceneFirePool();
+const actor=(kind:string)=>({position:new T.Vector3(),camp:kind,entity:{id:kind==='player'?0:1,kind},
+  lifeState:'active',dead:false,hp:360,maxHp:360,attackSpeed:100,effects:null as ActiveEffect[]|null,
+  onTakeDamage(n:number){this.hp=Math.max(0,this.hp-n);this.dead=!this.hp;}});
+const player=actor('player'),enemy=actor('enemy');
 let distance=Number(params.get('dist'))||17,pitch=.63,yaw=0,enabled=true,paused=false,last=0,noticeUntil=0,enemyAge=0,side=-1;
 let lastAction=0;
 let encounter:RegionalEncounter,spot:ReturnType<typeof choose>;
@@ -174,14 +193,33 @@ function snowAction(shot:boolean){
 function reset(){
   encounter?.dispose();fires.clear();fx.resetTransient();
   weather(false,0);raster.snow.reset();walkTime=-1;
+  for(const a of [player,enemy]){a.hp=360;a.dead=false;a.effects=null;a.attackSpeed=100;}
+  testingLava=false;
+  if(dug){read(-1,5)!.levels.fill(0);refreshFloor();dug=false;}
   el('notice').textContent='';enemyAge=0;lastAction=0;action.textContent=verbs[idx];action.disabled=false;
   const {x,z,t}=spot;
   player.position.set(x+t.dx*1.75,t.y,z+t.dz*1.75);
   const host={scene,player,raster,fires,host:{},swarm:{count:0,pool:{count:0}},notice:msg,
-    entities:{fillBasesInto(out:unknown[]){out.length=0;if(enemyAge>0)out.push(enemy);}},
+    entities:{fillBasesInto(out:unknown[]){out.length=0;if(enemyAge>0||testingLava)out.push(enemy);}},
     chunks:{snowLighting:(a:number,b:number)=>lighting.get(a*1048576+b),water:{blockLevelOf:(k:number)=>levels.get(k)},queryPropsNear:()=>null}};
   encounter=new RegionalEncounter(host as unknown as ConstructorParameters<typeof RegionalEncounter>[0]);
   encounter.scan(.01,true);
+}
+function dig(){
+  if(region!=='siesta')return;
+  if(paused){paused=false;el('pause').textContent='暂停';}
+  if(!testingLava){reset();frame(.01);}
+  const {x,z}=lavaPoint;
+  target.set(x,.48,z);distance=13.7;pitch=.75;yaw=-.73;
+  const y=raster.surfaceHeightAt(x,z);
+  encounter.snowContact({x,y:y+1,z},{x,y,z},true);
+  if(raster.digCells(-1,5,[{lx:Math.floor(x+60),lz:Math.floor(z-300)}]))refreshFloor();
+  dug=testingLava=true;
+  const bed=raster.surfaceHeightAt(x,z);
+  player.position.set(x,bed,z);
+  enemy.position.set(x+2,raster.surfaceHeightAt(x+2,z),z);
+  if(!encounter.breach(x,z)&&!encounter.volcano.field.active)msg('已挖开第一层 · 再向下打一发');
+  lastAction=simNow();frame(.01);
 }
 function activate(key=-1){
   if(paused){paused=false;el('pause').textContent='暂停';}
@@ -195,8 +233,8 @@ function activate(key=-1){
   if(region==='kjerag'&&!encounter.prompt)encounter.scan(0,true);
   if(region==='siesta')encounter.onShot({x:x+t.dx*4,y:t.y+.68,z:z+t.dz*4},{x,y:t.y+.68,z});
   else if(region==='leithanien'||region==='aegir'){
-    const u=region==='leithanien'?side*.84:0;
-    player.position.set(x+t.dx*.75+t.dz*u,t.y,z+t.dz*.75-t.dx*u);
+    const u=region==='leithanien'?side*.84:0,v=key===0?COURT:.75;
+    player.position.set(x+t.dx*v+t.dz*u,t.y,z+t.dz*v-t.dx*u);
     side=key;
   }else encounter.interact();
   if(region==='columbia'||region==='aegir'||region==='victoria')enemyAge=.001;
@@ -247,7 +285,13 @@ function frame(dt:number){
   }
   const depth=raster.snow.depthAt(focus.x,focus.z,focus.y);
   el('depth').textContent='第 '+day+' 天 · 观测点雪深 '+(depth*100).toFixed(1)+' 厘米';
+  effectSystem.tickEntity(player as unknown as Parameters<typeof effectSystem.tickEntity>[0],dt);
   encounter.scan(dt,true);
+  const field=encounter.volcano.field;
+  const boost=player.effects?.find(e=>e.id==='leithanien-practice');
+  el('measure').textContent=testingLava?
+    '测点生命值　喷口处 '+player.hp+' / 360　两米外敌人 '+enemy.hp+' / 360　熔流 '+field.cells.size+' 格':
+    boost?'攻速 '+player.attackSpeed+'　共鸣剩余 '+Math.ceil(boost.remaining)+' 秒':'';
   fires.update(dt,enabled?fx:null,vis);
   encounter.present(dt,enabled?fx:null,vis);
   fx.update(dt,camera,vis,true);
@@ -263,7 +307,7 @@ function animate(time:number){
   if(!paused)frame(Math.min(.08,(time-last)*.001));
   last=time;requestAnimationFrame(animate);
 }
-function zoom(d:number){distance=T.MathUtils.clamp(d,7,36);frame(0);}
+function zoom(d:number){distance=T.MathUtils.clamp(d,7,pit?62:36);frame(0);}
 async function main(){
   if(!await prepareTerrainSurfaces())throw Error('未能读取材质图集');
   spot=choose();
@@ -271,12 +315,16 @@ async function main(){
   const cx=Math.round(x/60),cz=Math.round(z/60);
   for(let a=cx-2;a<=cx+1;a++)for(let b=cz-2;b<=cz+1;b++)raster.ensureData(a,b);
   for(let a=cx-1;a<=cx;a++)for(let b=cz-1;b<=cz;b++)addChunk(a,b);
-  const lead=region==='iberia'||region==='siesta'||region==='columbia'?2.8:1.25;
+  const lead=pit?1.69:region==='leithanien'?3.69:region==='iberia'||region==='siesta'||region==='columbia'?2.8:1.25;
   const tall=region==='iberia'||region==='victoria';
   if(tall&&!params.has('dist'))distance=21;
-  target.set(x+t.dx*lead,t.y+(tall?2.12:region==='kjerag'?1.47:.81),z+t.dz*lead);
+  if(pit&&!params.has('dist'))distance=24;
+  if(region==='leithanien'&&!params.has('dist'))distance=18;
+  target.set(x+t.dx*lead,t.y+(pit?1.93:tall?2.12:region==='kjerag'?1.47:.81),z+t.dz*lead);
   yaw=Math.atan2(t.dx,t.dz)+(region==='siesta'||region==='iberia'||region==='columbia'?-1.03:-.58);
-  const original=target.clone(),angle=yaw,dist=distance;
+  if(pit)yaw+=2.31;
+  if(region==='leithanien')pitch=.802;
+  const original=target.clone(),angle=yaw,dist=distance,initialPitch=pitch;
   locateSnow();raster.beginDay(day);
   reset();
   el('walk').onclick=()=>snowAction(false);el('shoot').onclick=()=>snowAction(true);
@@ -284,11 +332,19 @@ async function main(){
   el('melt').onclick=()=>{weather(false);frame(.01);};
   el('day').onclick=()=>{weather(false,0);walkTime=-1;raster.beginDay(++day);frame(.01);};
   action.onclick=()=>activate(-1);
+  const extra=(id:string,label:string,click:()=>void)=>{
+    const b=document.createElement('button');b.id=id;b.textContent=label;b.onclick=click;action.after(b);
+  };
   if(region==='leithanien'){
-    const slow=document.createElement('button');slow.textContent='踩下长键';slow.onclick=()=>activate(1);
-    action.after(slow);
+    extra('practice','入阵修炼',()=>activate(0));extra('slow','踩下长键',()=>activate(1));
+  }else if(region==='siesta'){
+    extra('cool','推进 5 秒',()=>{for(let i=0;i<20;i++)frame(.25);});
+    extra('dig','向下打一发',dig);
+  }else if(region==='rim'){
+    extra('pit',pit?'返回勘探站':'露天矿场',()=>location.search=link('pit',pit?'0':'1'));
+    if(pit)extra('overlook','俯看矿道',()=>{target.set(98,-12,1108);pitch=.98;yaw=.63;zoom(59);});
   }
-  el('reset').onclick=()=>{target.copy(original);yaw=angle;distance=dist;pitch=.63;reset();frame(0);};
+  el('reset').onclick=()=>{target.copy(original);yaw=angle;distance=dist;pitch=initialPitch;reset();frame(0);};
   el('close').onclick=()=>zoom(9);el('far').onclick=()=>zoom(32);
   el('pause').onclick=()=>{paused=!paused;el('pause').textContent=paused?'继续':'暂停';};
   el('fx').onclick=()=>{enabled=!enabled;el('fx').setAttribute('aria-pressed',String(enabled));frame(0);};
@@ -297,7 +353,7 @@ async function main(){
   canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){yaw-=e.movementX*.012;pitch=T.MathUtils.clamp(pitch+e.movementY*.007,.37,1.4);frame(0);}};
   canvas.onwheel=e=>{e.preventDefault();zoom(distance+e.deltaY*.028);};
   frame(.02);last=performance.now();
-  if(params.has('qa'))Object.assign(window,{regionCheck:{frame,activate,reset,fx,spot,scene,fires,renderer,player,peek:()=>encounter,
+  if(params.has('qa'))Object.assign(window,{regionCheck:{frame,activate,dig,reset,fx,spot,scene,fires,renderer,player,enemy,peek:()=>encounter,
     raster,levels,focus,snowAction,weather,camera,enable:(value:boolean)=>{enabled=value;frame(0);},
     view:(angle:number,elevation:number,d:number)=>{yaw=angle;pitch=elevation;zoom(d);},pose:()=>({yaw,pitch,distance})}});
   else requestAnimationFrame(animate);

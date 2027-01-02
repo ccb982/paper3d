@@ -13,7 +13,7 @@ import type {InputBinding} from '../../platform/input/InputBinding';
 import type {FxRuntime} from '../../fx';
 import type {BulletInstanceSource} from '../../services/render/BulletRenderer';
 
-export type SpaceOutcome = 'win' | 'lose' | 'exit';
+export type SpaceOutcome = 'win' | 'lose' | 'exit' | 'steal' | 'defect';
 
 export interface SpaceReward {
   itemId: string;

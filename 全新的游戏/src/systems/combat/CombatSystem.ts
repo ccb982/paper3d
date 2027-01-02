@@ -73,6 +73,7 @@ export interface CombatSystemDeps {
    */
   terrainHeightAt(x: number, z: number): number | null;
   /** All projectile pools may displace loose snow, including enemy shots. */
+  onGroundBreach?(x:number,z:number):void;
   onSnowContact?(from:ImpactPoint,to:ImpactPoint,impact:boolean):void;
   /** Optional game environmental contact: visual triggers, never modifies projectile physics. */
   onSceneContact?(from: {x:number;y:number;z:number},to:{x:number;y:number;z:number}):void;
@@ -168,6 +169,7 @@ export class CombatSystem {
       return;
     }
     this.deps.chunks.queueBulletImpact(impact,self.camp==='player'); // 玩家独立即时地形通道；其余游戏实体帧末合批
+    if(self.camp==='player'&&!impact.capHit&&impact.water!=='hit')this.deps.onGroundBreach?.(point.x,point.z);
     // ★ 击地 / 击水音：water='hit' = 真打在水面上 → 水花；
     //   'edge'（岸边地块）和 'none' 都算打到实地 → 击地音（水面另有波动，不重复响）
     if (impact.water === 'hit') playSfx('bulletWater', 70);

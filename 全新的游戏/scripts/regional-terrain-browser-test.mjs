@@ -14,7 +14,7 @@ assert.ok(executablePath,'Set BROWSER_PATH to a local Chromium browser');
 mkdirSync(dir,{recursive:true});
 const server=await createServer({server:{host:'127.0.0.1',port:0,open:false,hmr:false,watch:null}});
 const cases={
-  kjerag:[1.4,'flue'],columbia:[1.01,'rail'],siesta:[1.86,'eruption'],rim:[.38,'drill'],
+  pit:[3.92,'hoist'],kjerag:[1.4,'flue'],columbia:[1.01,'rail'],siesta:[1.86,'eruption'],rim:[.38,'drill'],
   leithanien:[1.1,'fast'],iberia:[1.26,'guide'],aegir:[1.6,'scan'],victoria:[.38,'bell'],
 };
 let browser;
@@ -24,10 +24,12 @@ try{
   browser=await puppeteer.launch({executablePath,headless:true,protocolTimeout:180000,
     args:['--enable-gpu','--force-high-performance-gpu',...(process.platform==='win32'?['--use-angle=d3d11']:[])]});
   for(const [region,[duration,suffix]] of Object.entries(cases)){
+    if(process.argv.includes('--landmarks')&&!['pit','siesta','leithanien'].includes(region))continue;
     const page=await browser.newPage(),errors=[];
+    const key=region==='pit'?'rim':region;
     page.on('pageerror',e=>errors.push(e.message.slice(0,700)));
     page.on('console',m=>{if(m.type()==='error'&&/shader|webgl|invalid|exception/i.test(m.text()))errors.push(m.text().slice(0,700));});
-    await page.goto(base+'terrain-region-check.html?qa&region='+region+'&width=960&touch='+Number(touch),
+    await page.goto(base+'terrain-region-check.html?qa&region='+key+(region==='pit'?'&pit=1':'')+'&width=960&touch='+Number(touch),
       {waitUntil:'domcontentloaded',timeout:100000});
     await page.waitForFunction(()=>document.body.dataset.ready||document.querySelector('#error').textContent,{timeout:180000});
     assert.equal(await page.$eval('#error',e=>e.textContent),'');
@@ -51,7 +53,52 @@ try{
       return q.fx.studio.slots.filter(s=>s.active&&s.group.visible).map(s=>s.definition.id);
     },duration);
     await shot('action');
-    assert.ok(groups.includes('terrain-'+region+'-'+suffix),region+' '+JSON.stringify(groups));
+    assert.ok(groups.includes('terrain-'+key+'-'+suffix),region+' '+JSON.stringify(groups));
+    if(region==='pit'){
+      const lift=await page.evaluate(()=>{
+        const q=window.regionCheck,device=[...q.peek().live.values()].find(d=>d.x===90&&d.z===1126);
+        const raised=device.part.position.y;
+        window.advance(5.3);
+        const down=device.part.position.y;
+        document.querySelector('#overlook').click();
+        return [raised,down];
+      });
+      console.log('skip',lift);await shot('overlook');
+      assert.ok(lift[0]>2&&lift[1]<-14);
+    }
+    if(region==='leithanien'){
+      const step=async(seconds,activate=false)=>page.evaluate(([seconds,activate])=>{
+        if(activate)document.querySelector('#practice').click();
+        window.advance(seconds);const q=window.regionCheck;
+        return {speed:q.player.attackSpeed,ids:q.fx.studio.slots.filter(s=>s.active&&s.group.visible).map(s=>s.definition.id)};
+      },[seconds,activate]);
+      const charging=await step(1.61,true);await shot('focus');
+      const done=await step(1.78);await shot('concord');
+      console.log('practice',charging,done);
+      assert.equal(charging.speed,100);assert.equal(done.speed,120);
+      assert.ok(charging.ids.includes('terrain-leithanien-focus')&&done.ids.includes('terrain-leithanien-concord'));
+    }
+    if(region==='siesta'){
+      const test=async(seconds,hit=false)=>page.evaluate(([seconds,hit])=>{
+        if(hit)document.querySelector('#dig').click();
+        window.advance(seconds);
+        const q=window.regionCheck,v=q.peek().volcano;
+        return {springs:v.field.springs.length,area:v.field.cells.size,hp:q.player.hp,foe:q.enemy.hp,
+          burning:q.fires.burningCount,meshes:q.scene.children.filter(c=>c===v.surface?.mesh).length};
+      },[seconds,hit]);
+      const first=await test(.13,true),early=await test(.34,true);
+      await shot('breach');
+      const start=await test(.87);await shot('start');
+      const flow=await test(2.84);await shot('flow');
+      await page.evaluate(()=>window.regionCheck.enable(false));
+      const muted=await test(1.08);await shot('muted');
+      const cooled=await test(9.4);await shot('crust');
+      const end=await test(9);
+      console.log('lava',{first,early,start,flow,muted,cooled,end});
+      assert.ok(!first.springs&&early.springs&&!early.area&&early.hp===360);
+      assert.ok(flow.area>start.area&&flow.foe<360&&flow.hp<flow.foe&&flow.burning>0&&flow.meshes===1);
+      assert.ok(muted.hp<flow.hp&&muted.meshes===1&&end.area===0&&!end.meshes);
+    }
     if(region==='kjerag'){
       const result=await page.evaluate(()=>{
         const q=window.regionCheck,{renderer,scene,camera}=q;

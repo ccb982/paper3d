@@ -503,7 +503,7 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     const rx=Math.floor(chunkX/REGION_CHUNKS), rz=Math.floor(chunkZ/REGION_CHUNKS);
     const plan=routePlan(seed,rx,rz,span,region);
     const group=landformGroup(region.kind,region.hasRiver);
-    const fixtures=isRegion(group)?regionalSites(plan.cells,span,group,seed,rx,rz):undefined;
+    const fixtures=isRegion(group)?regionalSites(plan.cells,span,group,seed,rx,rz,region.kind):undefined;
     const finishHints=fixtures?new Uint16Array(BLOCKS_PER_SIDE**2):undefined;
     let devices:RegionalSite[]|undefined;
     let building: BuildingPlan | undefined;
@@ -519,10 +519,12 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
       building = planBuildingTile(building,plan.cells,span,index,i,BLOCKS_PER_SIDE,x,z,seed);
       if(finishHints&&fixtures&&isRegion(group))finishHints[i]=finishHint(plan.cells,span,index,group,seed,x,z,fixtures);
       const fixture=fixtures?.get(index);
-      if(fixture){
-        (devices??=[]).push({...fixture,index:i});
+      const mining=fixtures?.extras.get(index);
+      if(fixture||mining||fixtures?.reserved.has(index)){
+        if(fixture)(devices??=[]).push({...fixture,index:i});
         building??={reserved:new Uint8Array(ids.length),tiles:[]};
         building.reserved[i]=1;
+        if(mining)(building.shafts??=[]).push({...mining,index:i,y:cell.height});
       }
       if (plan.links[index]) (ramps ??= new Uint8Array(ids.length))[i]=plan.links[index];
       ids[i] = landformTile(cell.surface, seed, x, z).id;

@@ -1239,6 +1239,13 @@ export class WorldMode implements IGameMode {
         if (requestedSpace && !this.pendingVisitor) {
           if (this.openBattlefieldSpace(requestedSpace, null)) return;
         }
+        if (action === 'open_jurassic_portal' && !this.pendingVisitor) {
+          this.player.controlLocked = false;
+          const sp = this.ship?.position ?? this.player.position;
+          if (!this.netherPortal) this.placeNetherPortal(sp.x, sp.z);
+          this.worldUIManager?.showNotice('地狱传送门已显现：走进紫色传送门前往侏罗纪', 9);
+          return;
+        }
         if (this.phase === 'explore') this.player.controlLocked = false;
         // 事件完成 → 消耗该 NPC；舰内则刷新固定位（once/冷却生效）
         if (this.pendingNpc) {
@@ -1258,6 +1265,21 @@ export class WorldMode implements IGameMode {
             v.setPaused(false);
             const asset = v.def.id === 'tutou' ? v.anim?.source ?? null : null;
             if (this.openBattlefieldSpace(spaceId, asset)) return;
+          }
+          if (action === 'open_jurassic_portal') {
+            // 岷叔的时光机：生成/启用大世界地狱传送门，走进去前往侏罗纪。
+            v.setPaused(false);
+            this.player.controlLocked = false;
+            const sp = this.ship?.position ?? this.player.position;
+            if (!this.netherPortal) this.placeNetherPortal(sp.x, sp.z);
+            this.worldUIManager?.showNotice('地狱传送门已显现：走进紫色传送门前往侏罗纪', 9);
+            return;
+          }
+          if (action === 'dismiss') {
+            this.visitorManager?.dismiss(v);
+            if ((this.visitorManager?.insiders.length ?? 0) === 0) this.worldUIManager.clearVisitorNotice();
+            if (this.shipInterior) this.applyShipInteriorEvents(this.shipInterior);
+            return;
           }
           if (v.def.id==='tutou' && action==='stay') {
             // 暂缓仍可交谈。
@@ -1419,6 +1441,7 @@ export class WorldMode implements IGameMode {
       bullets: this.bullets,
       // ★ 全部子弹池（地形兜底扫掠用；玩家/友军/敌方弹走同一条判据）
       allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts, this.turretBullets],
+      onGroundBreach:(x,z)=>this.regional?.breach(x,z),
       onSnowContact:(a,b,impact)=>this.regional?.snowContact(a,b,impact),
       onSceneContact: (from,to) => {
         this.landingFire.fires.touch(from,to);
@@ -4230,6 +4253,20 @@ export class WorldMode implements IGameMode {
       this.selectedSlot = 0; this.selectedQuickItem = 'default'; this.statsDirty = true;
       SaveSystem.save(this.session);
     }
+    if (spaceId === 'jurassic' && this.session && this.itemManager) {
+      const flags = this.session.story.flags;
+      if (result.outcome === 'steal') {
+        flags.minshu_usb = 1;
+        this.worldUIManager?.showNotice('已拿到老头子的U盘！回去交给岷叔', 9);
+        SaveSystem.save(this.session);
+      } else if (result.outcome === 'defect') {
+        flags.minshu_trex = 1;
+        const grant = this.itemManager.grantItem('trex_mount', 1, 'npc');
+        this.onDialogueGrant({ kind: 'item', id: 'trex_mount', count: 1, success: grant.ok });
+        this.worldUIManager?.showNotice('老头子把霸王龙坐骑交给了你', 9);
+        SaveSystem.save(this.session);
+      }
+    }
     if (result.outcome === 'win' && (result.reward||result.bonusReward) && this.session && this.itemManager) {
       // 稀有首通道具优先结算；背包没有空间时不记已领取，下一次仍可获得。
       if(result.bonusReward&&!this.session.story.flags[spaceId+'_bonus_claimed']){
@@ -4346,7 +4383,9 @@ export class WorldMode implements IGameMode {
     if (!p) return false;
     const pl = this.player.position;
     if ((pl.x - p.x) ** 2 + (pl.z - p.z) ** 2 > 2.6 * 2.6) return false;
-    return this.openBattlefieldSpace('voxel_nether', null);
+    const flags = this.session?.story.flags ?? {};
+    const questJurassic = !!flags.minshu_quest && !flags.minshu_usb && !flags.minshu_trex;
+    return this.openBattlefieldSpace(questJurassic ? 'jurassic' : 'voxel_nether', null);
   }
 
   /** 交接共享画布期间暂停世界。回舱时保留舱内的鼠标和昼夜规则。 */

@@ -23,7 +23,7 @@ for(let rx=-10;rx<=10;rx++)for(let rz=-9;rz<=9;rz++){
   if(!reg)continue;
   const key=regionFor(reg.kind,reg.hasRiver);
   const data=routePlan(seed,rx,rz,60,reg);
-  const plan=regionalSites(data.cells,60,key,seed,rx,rz);
+  const plan=regionalSites(data.cells,60,key,seed,rx,rz,reg.kind);
   if(reg.deepMine){
     mines++;
     const levels={cart:-18,winch:-30,fan:-42,survey:-6};
@@ -74,7 +74,7 @@ for(let rx=-10;rx<=10;rx++)for(let rz=-9;rz<=9;rz++){
   }
 }
 assert.equal(coverage.size,8);assert.equal(structures.size,8);
-assert.equal(devices.size,12);assert.ok(mines>=10&&clocks>=4);
+assert.equal(devices.size,13);assert.ok(devices.has('pithead'));assert.ok(mines>=10&&clocks>=4);
 assert.ok(!generateChunk(417,2,1,1).regionalSites);
 
 // Headless logic test. The atlas uses canvas. Geometry was inspected above,

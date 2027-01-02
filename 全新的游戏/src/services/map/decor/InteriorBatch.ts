@@ -79,6 +79,11 @@ export class InteriorBatch {
     const r=.5/Math.max(.0001,Math.hypot(u-x,v-z)),a=(z-v)*r,b=(u-x)*r;
     this.quad('plain',color,[x+a*w,y,z+b*w],[u+a*d,y,v+b*d],[u-a*d,y,v-b*d],[x-a*w,y,z-b*w]);
   }
+  /** Flush stone or metal inlay, optionally a single sector of a ring. */
+  annulus(y:number,inner:number,outer:number,color:number,start=0,end=Math.PI*2,n=64){
+    const p=(j:number,r:number):Point=>[r*Math.sin(start+(end-start)*j/n),y,r*Math.cos(start+(end-start)*j/n)];
+    for(let i=0;i<n;i++)this.quad('plain',color,p(i,inner),p(i,outer),p(i+1,outer),p(i+1,inner));
+  }
   /** Splayed slab, shingles and angular armour. Winding faces outwards. */
   wedge(x:number,y:number,z:number,w:number,h:number,d:number,topW:number,topD:number,
     shiftX:number,shiftZ:number,color:number,tex:Swatch='plain'){

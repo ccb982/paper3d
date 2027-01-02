@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>侏罗纪 · 时光机任务预览</title><style>body{margin:0;overflow:hidden;background:#0d1a10}</style></head><body>
+<canvas></canvas><script type="module">
+import * as THREE from 'three';
+import {startBattlefieldSpace} from './src/minigames/spaces/index.ts';
+import {loadFtxCached} from './src/services/fx/AssetCache.ts';
+const params=new URLSearchParams(location.search),manual=params.has('manual');
+const renderer=new THREE.WebGLRenderer({canvas:document.querySelector('canvas'),antialias:true,preserveDrawingBuffer:true});
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+const stats={attackPower:40,attackSpeed:0};let ended=null;
+const protagonistAsset=await loadFtxCached('/characters/protagonist/维维美.ftx3.gz',{baseFormat:'u8'});
+const game=startBattlefieldSpace('jurassic',{renderer,stats:()=>stats,protagonistAsset,onClose:r=>{ended=r;}},renderer);
+let last=performance.now();
+function draw(dt=0){game?.update(dt);game?.render();}
+window.jurassicCheck={game,renderer,get ended(){return ended},draw};
+if(!manual)renderer.setAnimationLoop(now=>{draw(Math.min(.05,(now-last)/1000));last=now;});
+</script></body></html>

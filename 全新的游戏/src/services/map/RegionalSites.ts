@@ -1,14 +1,17 @@
-import type {Cell} from './WorldLandforms';
+import type {Cell,Landform} from './WorldLandforms';
+import {openPitLayout} from './OpenPit';
+import type {MineDetail} from './MineBranch';
 import {hash2} from './TerrainNoise';
 import type {RegionName} from './RegionStyle';
 
-export type DeviceKind=RegionName|'survey'|'cart'|'winch'|'fan';
+export type DeviceKind=RegionName|'survey'|'cart'|'winch'|'fan'|'pithead';
 export interface RegionalSite {
   kind:DeviceKind; index:number; y:number;
   // Forward unit vector in world space. For a beacon, reach ends on the far bank.
   dx:number; dz:number; reach:number; bankPost?:boolean;
 }
-const cache=new WeakMap<readonly Cell[],Map<number,RegionalSite>>();
+type Layout=Map<number,RegionalSite> & { reserved:Set<number>;extras:Map<number,MineDetail> };
+const cache=new WeakMap<readonly Cell[],Layout>();
 const dirs=[[0,-1],[1,0],[0,1],[-1,0]];
 const ground=new Set(['lowland','turf','gravel','trail','paving','sand','mudbank','frost']);
 function open(c:Cell|undefined,y:number,allowBank=false,alpine=false){
@@ -18,10 +21,15 @@ function open(c:Cell|undefined,y:number,allowBank=false,alpine=false){
 
 // Choose on the complete landscape. The same gate, quay or wayside stop is
 // selected regardless of which of the sixteen chunks streams in first.
-export function regionalSites(cells:readonly Cell[],span:number,key:RegionName,seed:number,rx:number,rz:number){
+export function regionalSites(cells:readonly Cell[],span:number,key:RegionName,seed:number,rx:number,rz:number,kind:Landform){
   const existing=cache.get(cells);
   if(existing)return existing;
-  const out=new Map<number,RegionalSite>();
+  const out:Layout=Object.assign(new Map<number,RegionalSite>(),{reserved:new Set<number>(),extras:new Map<number,MineDetail>()});
+  if(kind==='abyss'&&key==='rim'){
+    const pit=openPitLayout(cells,span,seed,rx,rz);
+    for(const h of pit.heads)out.set(h.index,h);
+    out.extras=pit.extras;
+  }
   cache.set(cells,out);
   const best=[-Infinity,-Infinity,-Infinity,-Infinity], picks:RegionalSite[]=[];
   for(let i=0;i<cells.length;i++){
@@ -77,7 +85,14 @@ export function regionalSites(cells:readonly Cell[],span:number,key:RegionName,s
           score+=1;
         }
         if(key==='rim'&&cells[i+2*f].surface==='caveFloor')score+=3;
-        if(key==='leithanien'&&cells[i-2*f].surface==='castleBrick')score+=2;
+        if(key==='leithanien'){
+          // Fit the entire circular inlay on one level. All nine tiles are
+          // reserved in world space, even when a chunk edge bisects it.
+          if([-1,1].some(s=>[0,1,2].some(j=>{
+            const tile=cells[i+j*f+s*r];return !open(tile,y)||tile.height!==y;
+          })))continue;
+          score+=Math.min(1,Math.max(cells[i-2*f].height,cells[i-3*f].height)-y)*.8;
+        }
         if(key==='siesta')score-=y*.02;
         if(key==='columbia'&&a.surface==='paving')score+=1;
       }
@@ -86,10 +101,12 @@ export function regionalSites(cells:readonly Cell[],span:number,key:RegionName,s
       picks[quadrant]={kind:key,index:i,y,dx,dz,reach,bankPost:bank&&!!c.chest};
     }
   }
-  const placed:RegionalSite[]=[];
+  const placed:RegionalSite[]=[...out.values()].filter(t=>t.kind==='pithead');
   for(const p of picks){
-    if(!p||placed.some(t=>Math.hypot(p.index%span-t.index%span,Math.floor(p.index/span)-Math.floor(t.index/span))<6))continue;
+    if(!p||out.extras.has(p.index)||placed.some(t=>Math.hypot(p.index%span-t.index%span,Math.floor(p.index/span)-Math.floor(t.index/span))<6))continue;
     placed.push(p);out.set(p.index,p);
+    if(p.kind==='leithanien')for(let v=0;v<=2;v++)for(let u=-1;u<=1;u++)
+      out.reserved.add(p.index+v*(p.dx+span*p.dz)+u*(p.dz-span*p.dx));
   }
   return out;
 }

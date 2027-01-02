@@ -4,11 +4,11 @@ import type { Cell, Surface } from './WorldLandforms';
 /** 额外地貌只输出原有高度场/材质；不创建实体、另一套水体或运行时修路。
  * 与老地貌共用世界种子、区域旋转、弧边及网格/物理管线。 */
 export const EXTRA_LANDFORM_NAMES = {
-  karst: '风蚀石林',
-  impact: '陨击环山',
+  karst: '莱塔尼亚共鸣石林',
+  impact: '汐斯塔火山',
   dunes: '长风沙丘',
   lakeIsles: '群岛湖沼',
-  abyss: '沉降大裂谷',
+  abyss: '雷姆必拓露天矿场',
 } as const;
 export type ExtraLandform = keyof typeof EXTRA_LANDFORM_NAMES;
 export function isExtraLandform(kind: string): kind is ExtraLandform {

@@ -14,6 +14,7 @@ type Site = FxPoint & {t:RegionalSite;s:{mode:number;active:number;fuel:number}}
 type Effect =
   | 'kjerag-snow'|'kjerag-drift'|'kjerag-flue'|'kjerag-thaw'|'kjerag-step'
   | 'siesta-fume'|'siesta-simmer'|'siesta-pressure'|'siesta-fault'|'siesta-eruption'|'siesta-cooling'
+  | 'siesta-kindle'|'siesta-lava'|'leithanien-focus'|'leithanien-concord'|'rim-hoist'
   | 'rim-leaves'|'rim-dust'|'rim-drill'|'columbia-vent'|'columbia-shunt'|'columbia-rail'
   | 'leithanien-pollen'|'leithanien-fast'|'leithanien-slow'|'iberia-spray'|'iberia-guide'
   | 'aegir-air'|'aegir-scan'|'aegir-echo'|'victoria-steam'|'victoria-bell';
@@ -42,13 +43,18 @@ export class RegionalTerrainFx {
     if(!fx||!vis||this.cues.size>=CUE_LIMIT||!vis.intersectsSphere(p.x,p.y,p.z,scale*2.3))return;
     const h=fx.spawn({kind:'studio',groupId:'terrain-'+kind,...p,scale,space:ground?'ground':'upright',
       seed:Math.floor(hash2(Math.round(8*p.x),Math.round(8*p.z),this.map.worldSeed+Math.floor(simNow()*12))*4294967296),quality});
-    if(h.active)this.cues.set(h,owner);
+    if(h.active){this.cues.set(h,owner);return h;}
+  }
+  vent(x:number,y:number,z:number,kind:'pressure'|'eruption'|'cooling'|'kindle'|'lava'){
+    const scale={pressure:1.45,eruption:1.92,cooling:1.27,kindle:1.34,lava:.91}[kind];
+    this.burst(`siesta-${kind}`,{x,y:y+.07,z},scale,kind==='kindle');
   }
   // u and v are measured in fixture space, including rotated banks and tracks.
   cue(d:Site,kind:Effect,u:number,h:number,v:number,scale:number,ground=false){
     const {dx,dz}=d.t;
-    this.burst(kind,{x:d.x+u*dz+v*dx,y:d.y+h,z:d.z-u*dx+v*dz},scale,ground,d);
+    return this.burst(kind,{x:d.x+u*dz+v*dx,y:d.y+h,z:d.z-u*dx+v*dz},scale,ground,d);
   }
+  stopCue(h?:FxStudioHandle){if(h&&this.cues.delete(h))h.dispose();}
   waterCue(d:Site,kind:'aegir-scan'|'iberia-guide',v:number,scale:number){
     if(!this.fx||!this.vis)return;
     const x=d.x+d.t.dx*v,z=d.z+d.t.dz*v;

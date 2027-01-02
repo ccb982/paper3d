@@ -44,6 +44,10 @@ export function fixtureShadows(cd:ChunkData):PropShadowVolume[]{
       case 'columbia':mount(0,0,1.36,1.13,1.87);break;
       case 'leithanien':mount(0,-.88,3.27,1.12,3.05);break;
       case 'siesta':mount(0,0,2.18,1.49,.54);break;
+      case 'pithead':
+        mount(0,-.52,2.52,1.78,1.84);mount(0,.07,1.38,1.21,6.7);
+        for(const s of [-1,1])for(const v of [-1.34,1.26])mount(s*1.44,v,.66,.68,1.25);
+        break;
       case 'survey':mount(0,0,1.12,.93,1.44);break;
     }
   }

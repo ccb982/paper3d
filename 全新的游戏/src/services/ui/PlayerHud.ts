@@ -5,6 +5,7 @@ export class PlayerHud {
   private readonly value = document.createElement('span');
   private readonly change = document.createElement('span');
   private readonly fill = document.createElement('div');
+  private readonly resonance = document.createElement('div');
   private readonly buff = document.createElement('div');
   private readonly trail = document.createElement('div');
   private readonly vignette = document.createElement('div');
@@ -37,7 +38,9 @@ export class PlayerHud {
     this.fill.className = 'combat-player-fill';
     bar.append(this.trail, this.fill);
     this.buff.className='combat-player-buff';this.buff.hidden=true;
-    this.root.append(header, bar, this.buff);
+    this.resonance.className='combat-player-buff';this.resonance.hidden=true;
+    this.resonance.style.color='#dfbcff';
+    this.root.append(header, bar, this.buff, this.resonance);
     document.body.append(this.vignette, this.root);
   }
 
@@ -124,6 +127,12 @@ export class PlayerHud {
     }
   }
   updateEffects(effects?:readonly ActiveEffect[]|null):void{
+    const practice=effects?.find(e=>e.id==='leithanien-practice'&&e.remaining>0);
+    this.resonance.hidden=!practice;
+    if(practice){
+      const text=practice.label+' · '+Math.ceil(practice.remaining)+'s';
+      if(this.resonance.textContent!==text)this.resonance.textContent=text;
+    }
     const fx=effects?.find(e=>e.source==='consumable'&&e.label&&e.remaining>0);
     if(!fx){this.buff.hidden=true;return;}
     const next=fx.label+' ×'+fx.stacks+' · '+Math.ceil(fx.remaining)+'s';

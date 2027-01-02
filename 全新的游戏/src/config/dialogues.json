@@ -244,19 +244,108 @@
     "visitor_minshu": {
       "speaker": "岷叔",
       "portrait": "/characters/protagonist/岷叔.ftx3.gz",
-      "start": "n1",
+      "start": "war1",
       "nodes": {
-        "n1": {
-          "text": "这么强？！",
-          "next": "n2"
+        "war1": {
+          "text": "我是从另一个世界来的。我的世界曾经爆发过一场非常非常惨烈的战争，整个宇宙都几乎湮灭了——要比你们这个世界还要恐怖。",
+          "next": "war2"
         },
-        "n2": {
-          "text": "这么弱？？？",
-          "next": "n3"
+        "war2": {
+          "text": "然后最近，我们的世界又不安定起来，新的战争一触即发。两大帝国的首领已经在战场上兵戎相见了，两大首领展开了对决。",
+          "next": "war3"
         },
-        "n3": {
-          "text": "哈哈哈，开个玩笑。下次再来看你！",
+        "war3": {
+          "text": "但更恐怖的是，我阵营的老兵已经纷纷倒戈了，情况非常危急……所以我才会来你们的世界逃难。",
+          "choices": [
+            {
+              "text": "是不是需要我介入两大首领的对决？",
+              "next": "no_need",
+              "cond": {
+                "notFlag": "minshu_quest"
+              }
+            },
+            {
+              "text": "我把U盘拿回来了。",
+              "next": "give_sword",
+              "cond": {
+                "flag": "minshu_usb",
+                "notFlag": "minshu_sword_given"
+              }
+            },
+            {
+              "text": "我答应倒戈了，连霸王龙都带回来了。",
+              "next": "defect_return",
+              "cond": {
+                "flag": "minshu_trex",
+                "notFlag": "minshu_defect_returned"
+              }
+            },
+            {
+              "text": "我先走了。",
+              "action": "stay"
+            }
+          ]
+        },
+        "no_need": {
+          "text": "不。你不用介入他们的对决。我手上有时光机——我需要你回到侏罗纪，将一位老头的U盘拿到手。只要拿到那个U盘，就能永久彻底地改变战局。",
+          "choices": [
+            {
+              "text": "我这就去。",
+              "next": "gate_open",
+              "effects": [
+                {
+                  "kind": "flag",
+                  "key": "minshu_quest",
+                  "value": 1
+                }
+              ]
+            },
+            {
+              "text": "我再想想。",
+              "action": "stay"
+            }
+          ]
+        },
+        "gate_open": {
+          "text": "时光机已经启动——那道紫色的地狱传送门会送你进入侏罗纪。记住，那老头和恐龙可不会站着不动。",
+          "choices": [
+            {
+              "text": "（走进地狱传送门）",
+              "action": "open_jurassic_portal"
+            }
+          ]
+        },
+        "give_sword": {
+          "text": "干得漂亮！U盘到手，战局会彻底改变。这把钻石剑交给你——拿着它，就当是我们并肩作战过的证明。",
+          "effects": [
+            {
+              "kind": "item",
+              "id": "diamond_sword",
+              "count": 1
+            },
+            {
+              "kind": "flag",
+              "key": "minshu_sword_given",
+              "value": 1
+            }
+          ],
           "end": true
+        },
+        "defect_return": {
+          "text": "怎么又失败了……我们帝国已经派遣好多人了！连霸王龙都被你带回来了，算了，我先继续逃难吧。",
+          "choices": [
+            {
+              "text": "（让他继续逃难）",
+              "action": "dismiss",
+              "effects": [
+                {
+                  "kind": "flag",
+                  "key": "minshu_defect_returned",
+                  "value": 1
+                }
+              ]
+            }
+          ]
         }
       }
     },

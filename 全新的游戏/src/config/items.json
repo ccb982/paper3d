@@ -930,6 +930,70 @@
         "pickupRadius": 1.5
       },
       "effects": []
+    },
+    {
+      "id": "diamond_sword",
+      "name": "钻石剑",
+      "type": "equip",
+      "description": "岷叔赠予的钻石剑。来自另一个世界的结晶武器，剑身泛着蓝光，握在手里仿佛能斩开时间线。",
+      "maxStack": 1,
+      "stats": {
+        "attackPct": 0.5,
+        "attackSpeed": 25
+      },
+      "effects": [
+        {
+          "type": "equip",
+          "slot": "weapon"
+        }
+      ],
+      "color": {
+        "h": 0.55,
+        "s": 0.7,
+        "l": 0.65
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.1,
+          "hy": 0.45,
+          "hz": 0.1
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      }
+    },
+    {
+      "id": "trex_mount",
+      "name": "霸王龙坐骑",
+      "type": "equip",
+      "description": "侏罗纪老头赠予的道具类坐骑——一头方块霸王龙。骑上它，你就是这片时空最靓的仔。",
+      "maxStack": 1,
+      "stats": {
+        "vehicle": true,
+        "moveSpeedPct": 0.25
+      },
+      "effects": [
+        {
+          "type": "equip",
+          "slot": "vehicle"
+        }
+      ],
+      "color": {
+        "h": 0.28,
+        "s": 0.5,
+        "l": 0.4
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.35,
+          "hy": 0.3,
+          "hz": 0.3
+        },
+        "scale": 0.7,
+        "pickupRadius": 1.5
+      }
     }
   ]
 }

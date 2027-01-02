@@ -1,11 +1,14 @@
 import type {Scene} from 'three';
-import type {FxRuntime} from '../../fx';
+import type {FxRuntime,FxStudioHandle} from '../../fx';
 import type {Visibility} from '../../services/visibility';
+import {VolcanicEncounter} from './VolcanicEncounter';
+import {effectSystem} from '../../services/combat/EffectSystem';
 import {SnowSurface} from '../../services/map/SnowSurface';
 import {RegionalTerrainFx} from '../../services/fx/RegionalTerrainFx';
 import type {EntityBase} from '../../entity/EntityBase';
 
 import type {ChunkGroundHost} from '../../services/map/decor/MapEntityDecorBase';
+import {COURT,HOIST_Z,SHEAVE_Y} from '../../services/map/decor/RegionalLandmarks';
 import {buildFixture, releaseFixture} from '../../services/map/decor/RegionalFixtures';
 import type {RegionalSite} from '../../services/map/RegionalSites';
 import type {DisasterWorld} from './DisasterEncounter';
@@ -16,9 +19,10 @@ interface World extends Pick<DisasterWorld,'swarm'|'entities'|'player'|'chunks'|
 type Point={x:number;y:number;z:number};
 type State=ReturnType<typeof initial>;
 interface Device extends ReturnType<typeof buildFixture>,Point {
+  focus?:FxStudioHandle; practice:number; cx:number; cz:number; guided:boolean;
   t:RegionalSite; s:State; body?:number; hold:number; side:number; beat:number;
 }
-const initial=()=>({active:0,cool:0,spent:false,direction:0,fuel:24,mode:0,armed:0});
+const initial=()=>({active:0,cool:0,rest:0,spent:false,direction:0,fuel:24,mode:0,armed:0});
 const distance2=(a:Point,b:Point)=>(a.x-b.x)**2+(a.z-b.z)**2;
 const along=(d:Device,x:number,z:number)=>(x-d.x)*d.t.dx+(z-d.z)*d.t.dz;
 const across=(d:Device,x:number,z:number)=>(x-d.x)*d.t.dz-(z-d.z)*d.t.dx;
@@ -44,14 +48,17 @@ export class RegionalEncounter {
   prompt='';
   private effects:RegionalTerrainFx;
   private cover?:SnowSurface;
+  readonly volcano:VolcanicEncounter;
   constructor(private w:World){
     this.effects=new RegionalTerrainFx(w.raster,k=>w.chunks.water.blockLevelOf(k));
+    this.volcano=new VolcanicEncounter(w,this.effects);
     if(w.raster.snow){
       w.raster.snow.active=true;
       w.player.snow=w.raster.snow;
       this.cover=new SnowSurface(w.raster,w.scene,(cx,cz)=>w.chunks.snowLighting(cx,cz));
     }
   }
+  breach(x:number,z:number){return this.volcano.breach(x,z);}
   step(p:Point){this.effects.powder(p);}
   snowContact(a:Point,b:Point,impact:boolean){
     const p=this.w.raster.snow.shoot(a,b,impact);
@@ -59,6 +66,7 @@ export class RegionalEncounter {
     return p;
   }
   present(dt:number,fx:FxRuntime|null,vis:Visibility|null){
+    this.volcano.present();
     this.cover?.update(dt,this.w.player.position);
     this.effects.present(dt,fx,vis,this.w.player.position,this.live.values());
   }
@@ -78,6 +86,7 @@ export class RegionalEncounter {
     if(t.kind==='winch'&&!s.spent)make(0,0,3.7,3.3,.31);
     if(t.kind==='cart'&&!s.active)make(0,s.spent?3:0,1.9,1.28,2.36);
     if(t.kind==='kjerag'&&s.fuel>18)make(-1.39,0,.26,1.74,2.8);
+    if(t.kind==='pithead')make(0,-.55,2.52,1.8,1.85);
     if(t.kind==='fan')make(0,0,3.13,3.4,.56);
   }
   private stream(p:Point){
@@ -94,7 +103,7 @@ export class RegionalEncounter {
         seen.add(id);
         if(this.live.has(id))continue;
         const s=this.memory.get(id)??initial();
-        const d:Device={...buildFixture(t),t,s,x,y,z,hold:0,side:0,beat:0};
+        const d:Device={...buildFixture(t),t,s,x,y,z,hold:0,side:0,beat:0,practice:0,cx:0,cz:0,guided:false};
         d.root.position.set(x,y,z);
         this.collider(d);
         this.live.set(id,d);
@@ -210,6 +219,7 @@ export class RegionalEncounter {
       case 'columbia':return s.mode<0?'切换右轨':s.mode?'收回道岔':'启用左轨';
       case 'kjerag':return s.fuel>0?(s.mode?'关闭暖炉':'点燃暖炉')+' · '+Math.ceil(s.fuel)+' 秒':'';
       case 'iberia':return '转动浅滩引航灯';
+      case 'pithead':return '提起矿斗';
       case 'cart':return '释放矿车';
       case 'winch':return '提升侧廊闸门';
       case 'fan':return '启动通风机，查看回程方向';
@@ -258,11 +268,52 @@ export class RegionalEncounter {
         if(s.mode)this.effects.cue(d,'columbia-shunt',s.mode*.41,1.44,.33,.91);
         w.notice(s.mode<0?'左轨就绪':s.mode?'右轨就绪':'道岔空挡',2);break;
       case 'kjerag':s.mode=1-s.mode;break;
+      case 'pithead':
+        s.active=9;s.cool=12;d.beat=0;
+        w.notice('提升机启动 · 矿斗正在上升',2);break;
       case 'cart':case 'winch':s.spent=true;s.active=1.2;this.collider(d);break;
       case 'fan':this.effects.cue(d,'rim-dust',0,.58,.62,1.8);s.active=10;s.cool=18;w.notice('回程标记在'+direction(t.dx,t.dz)+'侧',3);break;
     }
     this.prompt='';this.target=undefined;
     return true;
+  }
+  private practice(d:Device,dt:number,p:Point,free:boolean,u:number,v:number){
+    const player=this.w.player,s=d.s;
+    const r2=u*u+(v-COURT)**2;
+    const onFloor=free&&Math.abs(p.y-d.y)<.48&&!player.rideVehicle&&!player.airborne&&!player.fallen&&
+      !player.isClimbing&&!player.isTerrainClimbing&&!player.controller?.isAirborne();
+    if(r2>16)d.guided=false;
+    if(onFloor&&r2<3.36**2&&!d.guided){
+      d.guided=true;
+      this.w.notice(s.rest?'乐庭休止 · '+Math.ceil(s.rest)+' 秒后恢复':'在阵心站稳 3 秒，修炼共鸣',2.4);
+    }
+    const inside=onFloor&&r2<1.17**2&&!s.rest;
+    if(d.practice>0&&(!inside||(d.cx-p.x)**2+(d.cz-p.z)**2>.22**2)){
+      d.practice=0;this.effects.stopCue(d.focus);d.focus=undefined;
+    }
+    if(inside&&dt>0){
+      const last=d.practice;
+      if(!last){d.cx=p.x;d.cz=p.z;}
+      d.practice+=dt;
+      // Do not play a full chord on every frame of a crossing or interruption.
+      if(last<.22&&d.practice>=.22&&d.practice<3)
+        d.focus=this.effects.cue(d,'leithanien-focus',0,.17,COURT,1.95);
+      if(d.practice>=3-1e-8){
+        effectSystem.addEffect(player,{id:'leithanien-practice',source:'aura',duration:30,
+          stackMode:'refresh',label:'乐庭共鸣',flat:{attackSpeed:20}});
+        d.practice=0;s.rest=60;
+        this.effects.cue(d,'leithanien-concord',0,.22,COURT,3.8,true);
+        this.w.notice('共鸣修炼完成 · 攻速 +20 点，持续 30 秒',3);
+      }else if(Math.floor(last)!==Math.floor(d.practice)){
+        this.w.notice('乐庭共鸣 · 保持站立 '+Math.ceil(3-d.practice)+' 秒',1.1);
+      }
+    }
+    if(d.sigil){
+      const power=Math.max(d.practice/3,Math.max(0,s.rest-59));
+      d.sigil.rotation.y+=dt*(.137+1.63*power);
+      d.sigil.position.y=.136+.024*Math.sin(5*d.sigil.rotation.y)+.67*power;
+      d.sigil.scale.setScalar(1+power*.33);
+    }
   }
   private update(d:Device,dt:number,p:Point,free:boolean){
     const {t,s,part}=d;
@@ -295,6 +346,7 @@ export class RegionalEncounter {
         this.w.notice(organ?(side<0?'短管快拍 · 移速 +20%':'长管慢拍 · 移速 −20%'):'水镜正在扫查岸线',2);
       }
       if(organ){
+        this.practice(d,dt,p,free,u,v);
         part.position.x=s.active?s.mode*.83:0;
         if(d.heat){
           d.heat.visible=!!s.active;
@@ -345,6 +397,16 @@ export class RegionalEncounter {
       }
       part.visible=!s.spent||s.armed>0;
       if(d.heat)d.heat.visible=s.active>0||s.armed>0;
+    }else if(t.kind==='pithead'){
+      const lift=Math.max(0,Math.min(1,(9-s.active)/3.6,s.active/3.6));
+      const bottom=.36-t.reach;
+      part.position.y=bottom+(2.11-bottom)*lift*lift*(3-2*lift);
+      if(d.heat)d.heat.scale.y=SHEAVE_Y-1.69-part.position.y;
+      if(running&&s.active<=5.4&&d.beat===0){
+        d.beat=1;
+        this.effects.cue(d,'rim-hoist',0,part.position.y+1.24,HOIST_Z,1.71);
+        this.w.notice('矿斗到顶 · 沿折返矿道下行可采集矿石',2.5);
+      }
     }else if(t.kind==='cart'){
       part.position.z=s.spent?3-2.5*s.active:0;
       if(s.spent&&!running&&d.body===undefined)this.collider(d);
@@ -380,20 +442,23 @@ export class RegionalEncounter {
   }
   scan(dt:number,free:boolean){
     const p=this.w.player.position;
+    this.volcano.scan(dt,free&&!this.w.player.dead);
     if((this.scanIn-=dt)<=0){this.stream(p);this.scanIn=.4;}
     this.target=undefined;this.music.length=0;
     for(const s of this.memory.values()){
+      s.rest=Math.max(0,s.rest-dt);
       s.cool=Math.max(0,s.cool-dt);s.active=Math.max(0,s.active-dt);
     }
     for(const [id,d] of this.live){
       this.update(d,dt,p,free&&!this.w.player.dead);
       const s=d.s;
-      if(s.cool||s.spent||s.mode||s.fuel<24)this.memory.set(id,s);
+      if(s.rest||s.cool||s.spent||s.mode||s.fuel<24)this.memory.set(id,s);
     }
     if((this.sampleIn-=dt)<=0){this.sample();this.sampleIn=.12;}
     this.prompt=this.target?this.label(this.target):'';
   }
   leave(){
+    this.volcano.clear();
     this.cover?.clear();
     this.w.raster.snow?.forget(this.w.player);
     this.effects.clear();
