@@ -96,10 +96,10 @@ export function resolveAllyAura(s:AllySupport,strength:number,player:FinalStats,
   };
 }
 export function resolveAllyDamage(id:string, ownerAttack:number, installed:readonly string[],
-  from:Point, ship:Point|null, support=shipAllySupport(installed,0),relays:readonly Point[]=[]):number {
+  from:Point, ship:Point|null, support=shipAllySupport(installed,0),relays:readonly Point[]=[],baseAttackMultiplier=1):number {
   const p=allyDamageProfile(id);
   const base=p.scaling&&(installed.includes(p.scaling.requires)||(p.scaling.requires==='advanced_sync'&&installed.includes('research_l5')))
-    ? Math.max(p.damage, Math.max(0,Number.isFinite(ownerAttack)?ownerAttack:0)*p.scaling.ratio)
-    : p.damage;
+    ? Math.max(p.damage*baseAttackMultiplier, Math.max(0,Number.isFinite(ownerAttack)?ownerAttack:0)*p.scaling.ratio)
+    : p.damage*baseAttackMultiplier;
   return Math.max(1,Math.round(base+nonnegative(ownerAttack)*support.bonus*allySupportStrength(support,from,ship,relays)));
 }

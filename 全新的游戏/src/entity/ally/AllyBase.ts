@@ -232,7 +232,8 @@ export abstract class AllyBase extends EntityBase {
 
   /** One game balance profile for both attack resolution and the roster. */
   get damageProfileId():string {return this.itemId;}
-  attackDamage():number {return this.worldPort?.attackDamage?.(this)??allyDamageProfile(this.damageProfileId).damage;}
+  relicBaseAttackMultiplier=1;
+  attackDamage():number {return this.worldPort?.attackDamage?.(this)??Math.max(1,Math.round(allyDamageProfile(this.damageProfileId).damage*this.relicBaseAttackMultiplier));}
 
   /** 近战表现与伤害结算复用同一友军固定档位/舰船支援入口。 */
   protected swing(t: EntityBase, range: number): void {

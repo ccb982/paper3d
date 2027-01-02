@@ -47,13 +47,14 @@ export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
     id: 'zuzong_launcher',
     name: '祖宗发射器',
     rarity: 5,
-    description: '进入战场立即获得一个祖宗（每多获得一件多带一个）；之后每分钟恢复一个，多件再缩短补充间隔',
+    description: '进入战场立即获得一个祖宗（每多获得一件多带一个）；之后每分钟恢复一个，多件再缩短补充间隔。每重复获得一件，祖宗基础攻击与基础生命各 +20%，防御 +1。',
     texture: '/fx/祖宗发射器.ftx3.gz',
     effects: [
       // ★ 进入战场：立即授予（数量 = 1 × 拥有件数）
       { type: 'start_items', items: [{ itemId: 'zuzong', count: 1 }] },
       // ★ 后续恢复：每分钟 1 个；每多一件 ×0.8（下限 15s）
       { type: 'timed_item', itemId: 'zuzong', interval: 60, perCopyMul: 0.8, minInterval: 15 },
+      { type: 'deployable_growth', itemId: 'zuzong', hpBasePct: 0.20, attackBasePct: 0.20, defenseFlat: 1 },
     ],
   },
 
@@ -68,11 +69,12 @@ export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
     id: 'grudge_hatred',
     name: '死仇时代的恨意',
     rarity: 5,
-    description: '不许笑的脸。进入战场立即获得城墙（每多一件 +1）；之后定时恢复城墙（多件再缩短间隔）',
+    description: '不许笑的脸。进入战场立即获得城墙（每多一件 +1）；之后定时恢复城墙（多件再缩短间隔）。每重复获得一件，城墙基础生命 +20%，防御 +1。',
     texture: '/characters/protagonist/不许笑.ftx3.gz',
     effects: [
       { type: 'start_items', items: [{ itemId: 'cover', count: 1 }] },
       { type: 'timed_item', itemId: 'cover', interval: 60, perCopyMul: 0.8, minInterval: 15 },
+      { type: 'deployable_growth', itemId: 'cover', hpBasePct: 0.20, defenseFlat: 1 },
     ],
   },
 

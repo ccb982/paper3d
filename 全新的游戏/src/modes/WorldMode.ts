@@ -164,14 +164,14 @@ import { scatterDir } from '../services/combat/Scatter';
 import { applyHeal } from '../services/combat/Healing';
 import { effectSystem } from '../services/combat/EffectSystem';
 import { attackInterval, queryFinalStats } from '../services/combat/FinalStats';
-import { deployableHp } from '../config/deployableHp';
+import { deployableHp, DEPLOYABLE_HP } from '../config/deployableHp';
 import { eventBus } from '../core/EventBus';
 import { computeRelicModifiers, dailySpawnPoint } from '../core/Session';
 import type { QuickSlotView } from '../services/ui/QuickSlotPanel';
 import { QUICK_SLOT_TOTAL } from '../services/ui/QuickSlotPanel';
 import type { WorldUIState } from '../core/WorldUIState';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
-import { relicGrantsFor, dispatchRelicEvent, relicTimedFor } from '../core/RelicEffects';
+import { relicGrantsFor, dispatchRelicEvent, relicTimedFor, relicDeployableGrowthFor, EMPTY_DEPLOYABLE_GROWTH, type RelicDeployableGrowth } from '../core/RelicEffects';
 import { DialogueView } from '../ui/shared/DialogueView';
 import { DialogueCamera } from '../services/camera/DialogueCamera';
 import { queryStaticObstaclesInto, type StaticObstacle } from '../services/physics/StaticObstacleRegistry';
@@ -595,6 +595,24 @@ export class WorldMode implements IGameMode {
   private playerPipeline!: PlayerPipeline;
   /** ★ 遗物属性脏标记（死亡/击杀等事件可能改变遗物结算；每帧最多重算一次） */
   private statsDirty = false;
+  private deployableRelicGrowth = new Map<string,RelicDeployableGrowth>();
+  private growthFor(id:string){return this.deployableRelicGrowth.get(id)??EMPTY_DEPLOYABLE_GROWTH;}
+  private applySentinelRelicGrowth(s:SentinelAlly):void{
+    const g=this.growthFor('zuzong');s.setRelicGrowth(Math.round(DEPLOYABLE_HP.sentinel.base*g.hpBasePct),g.defenseFlat,1+g.attackBasePct);
+  }
+  private applyCoverRelicGrowth(c:CoverEntity):void{
+    const g=this.growthFor('cover');c.setRelicGrowth(Math.round(DEPLOYABLE_HP.cover.base*g.hpBasePct),g.defenseFlat);
+  }
+  private refreshDeployableRelics():void{
+    if(!this.session)return;
+    const next=relicDeployableGrowthFor(this.session,RELIC_ITEM_CONFIG);
+    const old=this.deployableRelicGrowth;
+    const changed=next.size!==old.size||[...next].some(([id,v])=>{const o=old.get(id);return !o||o.hpBasePct!==v.hpBasePct||o.attackBasePct!==v.attackBasePct||o.defenseFlat!==v.defenseFlat;});
+    if(!changed)return;
+    this.deployableRelicGrowth=next;
+    for(const ally of allySystem.allies)if(ally instanceof SentinelAlly&&!ally.dead)this.applySentinelRelicGrowth(ally);
+    for(const c of this.playerCovers)if(!c.dead)this.applyCoverRelicGrowth(c);
+  }
   /** ★ 祖宗召唤事件订阅（enter 注册 / exit 移除） */
   private sentinelSummonUnsub?: () => void;
   /** ★ 掩体部署订阅（遗物/道具） */
@@ -676,6 +694,7 @@ export class WorldMode implements IGameMode {
     this.camera = ctx.camera;
     this.renderer = ctx.renderer;
     this.session = ctx.session;
+    this.deployableRelicGrowth=relicDeployableGrowthFor(ctx.session,RELIC_ITEM_CONFIG);
     // Landing and environmental fires belong exclusively to this sortie/day.
     this.landingFire.beginDay(ctx.day);this.fireHazards.reset();this.spellWalls.clear();this.potatoFields.clear();this.mortons.clear();this.crystalFall.reset();
     if(ctx.session.outOfRun?.owned?.morton>0)this.mortons.preload();
@@ -1616,7 +1635,7 @@ export class WorldMode implements IGameMode {
     });
     // ★ 世界状态缓存：恢复墙 / 召唤友军（出击槽友军由 syncSlotAllies 自然重建）
     if(this.scene)registerWorldPlacementFactories(this.entities,this.scene,this.playerCovers,
-      (x,z,y,dormant)=>this.spawnSentinelAt(x,z,y,dormant),(kind,x,z,y)=>this.spawnTurret(kind,x,z,y));
+      (x,z,y,dormant)=>this.spawnSentinelAt(x,z,y,dormant),(kind,x,z,y)=>this.spawnTurret(kind,x,z,y),c=>this.applyCoverRelicGrowth(c));
     if (this.pendingWorldState) {
       this.restoreWorldState(this.pendingWorldState);
       this.pendingWorldState = null;
@@ -2991,6 +3010,7 @@ export class WorldMode implements IGameMode {
     const sentinelHp = deployableHp('sentinel', queryFinalStats(this.player).maxHp);
     s.maxHp = sentinelHp;
     s.hp = sentinelHp;
+    this.applySentinelRelicGrowth(s);
     allySystem.add(s);
     if (this.renderer) {
       s.setRenderer(this.renderer);
@@ -3302,6 +3322,7 @@ export class WorldMode implements IGameMode {
       x, y, z, heading, owner: 'player', buildTime: COVER_DEPLOY_BUILD_TIME, variant, anchored:building?.anchor,
       hp: deployableHp(variant === 'cover' ? 'cover' : 'wall', playerMaxHp),
     });
+    this.applyCoverRelicGrowth(cover);
     this.playerCovers.push(cover);   // ★ 不设上限（用户定 2026-09-29）：永不挤掉旧墙
     this.fieldFx?.deploy(buildItem(variant),{x,y,z});
   }
@@ -3564,6 +3585,7 @@ export class WorldMode implements IGameMode {
     });
     // ---- 遗物层：复利乘区 + 加值（每次死亡/击杀后由 statsDirty 触发重算） ----
     const mods = computeRelicModifiers(s, RELIC_ITEM_CONFIG);
+    this.refreshDeployableRelics();
     this.playerPipeline.setRespawnTimeMul(mods.respawnTimeMul);
     effectSystem.setSourceEffects(this.player, 'relic', [{
       id: 'relics',
@@ -4325,6 +4347,7 @@ export class WorldMode implements IGameMode {
       // Shared mid-sortie relic grant path: refresh stats and periodic supplies,
       // preserving existing accumulated timers rather than starting their clocks over.
       this.statsDirty=true;
+      this.refreshDeployableRelics();
       const old=this.timedRelics;
       this.timedRelics=relicTimedFor(this.session,RELIC_ITEM_CONFIG).map(t=>({
         itemId:t.itemId,interval:t.interval,timer:Math.min(t.interval,old.find(o=>o.itemId===t.itemId)?.timer??0),
@@ -4929,7 +4952,7 @@ export class WorldMode implements IGameMode {
     const installed=this.session?.ship.techTree??[];
     const support=sessionAllySupport(this.session);
     const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,RELAY_SUPPORT_RADIUS):undefined;
-    return resolveAllyDamage(from.damageProfileId,attack,installed,from.position,ship,support,relays);
+    return resolveAllyDamage(from.damageProfileId,attack,installed,from.position,ship,support,relays,from.relicBaseAttackMultiplier);
   }
   private allySupportAura(from:AllyBase){
     if(!this.player)return null;

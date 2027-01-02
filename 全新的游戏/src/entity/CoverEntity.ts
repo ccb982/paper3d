@@ -10,6 +10,7 @@
 // ★ 城墙光环（2026-09-19）：范围内墙体持续修复 + 生命上限（跟随玩家生命）+ 防御。
 // ============================================================
 
+import type { MapPlacementRecord } from '../core/MapPlacementRecord';
 import type * as THREE from 'three';
 import { SLAB_ICON_URL, buildSize, type CoverVariant } from '../config/coverGeometry';
 import { StructureEntity, type StructureOptions } from './StructureEntity';
@@ -309,7 +310,7 @@ export function nearbyCovers(x0:number,z0:number,x1:number,z1:number,out:CoverEn
 
 export class CoverEntity extends StructureEntity {
   override get mapPlacementType():string|null{return 'wall';}
-  protected override mapPlacementDetails():Record<string,unknown>|null{return this.owner==='player'?{variant:this.variant,heading:this.heading,baseMaxHp:this.baseMaxHp,...(this.anchored?{anchored:true}:{})}:null;}
+  protected override mapPlacementDetails():Record<string,unknown>|null{return this.owner==='player'?{variant:this.variant,heading:this.heading,baseMaxHp:this.baseMaxHp,relicHpBonus:this.relicHp,...(this.anchored?{anchored:true}:{})}:null;}
   readonly owner: 'player' | 'enemy';
   /** ★ 变体（城墙 = 带射击孔+光环；墙 = 实心） */
   readonly variant: CoverVariant;
@@ -330,6 +331,32 @@ export class CoverEntity extends StructureEntity {
   /** ★ 光环前的基础值（城墙光环动态改 maxHp/defense，离开范围要能回落） */
   private readonly baseMaxHp: number;
   private readonly baseDefense: number;
+  private relicHp=0;
+  private relicDef=0;
+  private auraHp=0;
+  private auraDef=0;
+  setRelicGrowth(hp:number,def:number):void{
+    if(this.owner!=='player'||this.variant!=='cover'||this.relicHp===hp&&this.relicDef===def)return;
+    const ratio=this.maxHp>0?Math.max(0,Math.min(1,this.hp/this.maxHp)):1;
+    this.relicHp=hp;this.relicDef=def;
+    this.maxHp=this.baseMaxHp+hp+this.auraHp;
+    this.defense=this.baseDefense+def+this.auraDef;
+    this.hp=this.maxHp*ratio;
+  }
+  override restoreMapPlacement(record:MapPlacementRecord):void{
+    super.restoreMapPlacement(record);
+    if(this.owner==='player'&&this.variant==='cover'){
+      const savedMax=record.maxHp??this.baseMaxHp;
+      const savedBonus=typeof record.data.relicHpBonus==='number'&&Number.isFinite(record.data.relicHpBonus)?Math.max(0,record.data.relicHpBonus):0;
+      const ratio=Math.max(0,Math.min(1,record.hp/Math.max(1,savedMax)));
+      // Restore the former aura's HP separately. The next aura tick recalculates it.
+      // This keeps repeated save/load from reducing the health fraction or stacking relic HP.
+      this.auraHp=Math.max(0,savedMax-this.baseMaxHp-savedBonus);
+      this.maxHp=this.baseMaxHp+this.relicHp+this.auraHp;
+      this.defense=this.baseDefense+this.relicDef;
+      this.hp=this.maxHp*ratio;
+    }
+  }
   /** ★ 海报开关（玩家造 = true；敌人造 = false） */
   private readonly poster: boolean;
 
@@ -430,9 +457,10 @@ export class CoverEntity extends StructureEntity {
 
   /** ★ 城墙光环结算（由 updateWallAuras 调用）：多座城墙**叠加**（上限/防御/修复相加），范围内持续回血 */
   applyAura(bonusHp: number, bonusDef: number, healPerSec: number, dt: number): void {
-    const maxHp = this.baseMaxHp + bonusHp;
+    this.auraHp=bonusHp;this.auraDef=bonusDef;
+    const maxHp = this.baseMaxHp + this.relicHp + bonusHp;
     this.maxHp = maxHp;
-    this.defense = this.baseDefense + bonusDef;
+    this.defense = this.baseDefense + this.relicDef + bonusDef;
     if (this.hp > maxHp) this.hp = maxHp;
     if (healPerSec > 0 && this.hp < maxHp) {
       this.hp = Math.min(maxHp, this.hp + healPerSec * dt);

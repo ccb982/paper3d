@@ -7,6 +7,8 @@
 // （findAgentTarget / agentPosOf / rangedAgentAttack，每帧重查、不缓存 index）。
 // ============================================================
 
+import { effectSystem } from '../../services/combat/EffectSystem';
+import type { MapPlacementRecord } from '../../core/MapPlacementRecord';
 import { advanceCooldown } from '../../services/SimClock';
 import type * as THREE from 'three';
 import { GroundStationaryAlly } from './GroundStationaryAlly';
@@ -26,6 +28,28 @@ export class SentinelAlly extends GroundStationaryAlly {
   protected override readonly beamVisualOptions=Object.freeze({groupId:'sentinel-beam' as const,width:.64,originSize:.95,hitSize:1.15});
   /** 挖矿冷却计时 */
   private mineCd = 0;
+  private relicHp=0;
+  private relicDef=0;
+  setRelicGrowth(hp:number,def:number,attackMultiplier=1):void{
+    this.relicBaseAttackMultiplier=attackMultiplier;
+    if(this.relicHp===hp&&this.relicDef===def)return;
+    const ratio=this.maxHp>0?Math.max(0,Math.min(1,this.hp/this.maxHp)):1;
+    this.relicHp=hp;this.relicDef=def;
+    effectSystem.setSourceEffects(this,'relic',hp||def?[{id:'deployable_relic_growth',flat:{maxHp:hp,defense:def}}]:[]);
+    this.hp=ratio*this.maxHp;
+  }
+  override snapshotMapPlacement(){
+    const r=super.snapshotMapPlacement(),base=this.statBase?.maxHp??this.maxHp;
+    if(r&&base>0&&this.maxHp>0){r.maxHp=base;r.hp=Math.min(base,this.hp/this.maxHp*base);}
+    return r;
+  }
+  override restoreMapPlacement(record:MapPlacementRecord):void{
+    const raw=record.maxHp??this.statBase?.maxHp??Math.max(1,this.maxHp-this.relicHp);
+    const ratio=Math.max(0,Math.min(1,record.hp/Math.max(1,raw)));
+    super.restoreMapPlacement(record);
+    effectSystem.setBaseStats(this,{maxHp:raw});
+    this.hp=this.maxHp*ratio;
+  }
   /** ★ 常驻流体（祖宗：单帧 + 流体参数；由资产缓存持有，实体销毁不 dispose） */
   private soulFluid: FluidEffect | null = null;
 

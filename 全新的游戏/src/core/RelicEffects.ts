@@ -115,6 +115,26 @@ export interface RelicEffectHandler {
 /** 全局效果注册表：type → 处理器 */
 export const relicEffectRegistry = new Map<string, RelicEffectHandler>();
 
+/** Extra copies grow only the deployable's fixed base attributes, not player-derived support. */
+export interface RelicDeployableGrowth { hpBasePct:number; attackBasePct:number; defenseFlat:number }
+export const EMPTY_DEPLOYABLE_GROWTH:Readonly<RelicDeployableGrowth>=Object.freeze({hpBasePct:0,attackBasePct:0,defenseFlat:0});
+export function relicDeployableGrowthFor(session:GameSession, configs:Record<string,RelicItemConfig>):Map<string,RelicDeployableGrowth>{
+  const out=new Map<string,RelicDeployableGrowth>();
+  const positive=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?Math.max(0,v):0;
+  eachOwnedRelic(session,configs,(cfg,count)=>{
+    const extra=Math.max(0,Math.floor(count)-1);if(!extra)return;
+    for(const eff of cfg.effects??[]){
+      if(eff.type!=='deployable_growth'||typeof eff.itemId!=='string')continue;
+      const value=out.get(eff.itemId)??{...EMPTY_DEPLOYABLE_GROWTH};
+      value.hpBasePct+=positive(eff.hpBasePct)*extra;
+      value.attackBasePct+=positive(eff.attackBasePct)*extra;
+      value.defenseFlat+=positive(eff.defenseFlat)*extra;
+      out.set(eff.itemId,value);
+    }
+  });return out;
+}
+
+
 // ============================================================
 // 分发器（时机调用点统一走这里，避免各处手写遍历）
 // ============================================================
