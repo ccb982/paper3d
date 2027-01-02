@@ -120,7 +120,7 @@ export function deviceBatches(t:RegionalSite){
       [iron,alloy,steel,k==='kjerag'?0x6d6258:brass,iron]);
   }
   switch(k){
-    case 'pithead':pithead(a,m,glow);break;
+    case 'pithead':pithead(a,m,glow,!!t.crossRail);break;
     case 'survey':case 'rim':
       for(let i=0;i<3;i++){
         const x=.76*Math.sin(i*2*Math.PI/3),z=.76*Math.cos(i*2*Math.PI/3);

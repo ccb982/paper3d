@@ -94,6 +94,8 @@ const FTX_ICON_SOURCES: Record<string, string> = {
   frostnova_spicy_candy: '/fx/霜星的辣味糖.ftx3.gz',
   // 遗物（抽卡/遗物查看与背包同一条"服务 + 播放"管线的回退）：
   black_crown: '/fx/魔王的黑冠.ftx3.gz',
+  school_team_badge: '/characters/protagonist/鹰叫王子.ftx3.gz',
+  theresa_blessing: '/characters/protagonist/寒哥.ftx3.gz',
   gravel_love: '/fx/砾小姐的爱.ftx3.gz',
   zuzong_launcher: '/fx/祖宗发射器.ftx3.gz',
   kaltsit_coat: '/fx/衣服.ftx3.gz',

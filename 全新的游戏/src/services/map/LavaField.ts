@@ -1,16 +1,17 @@
 import type {RasterMap} from './RasterMap';
-import {hash2} from './TerrainNoise';
+import {hash2,vnoise} from './TerrainNoise';
 import {queryStaticObstaclesInto,type StaticObstacle} from '../physics/StaticObstacleRegistry';
 
 // One square metre per cell. Volume in m³ is also depth in metres.
 // The GPU surface and contact damage both read these same temporary cells.
 export const LAVA={
   layers:2, delay:.75, supply:4.5, rate:3, step:.125, cap:192, outlets:6,
-  cool:13, maxDepth:.84, damage:9, tick:.5, hot:.24, edge:.48,
+  cool:13, maxDepth:.84, damage:9, tick:.5, hot:.24, edge:.515,
 } as const;
-export interface LavaCell{
-  x:number;z:number;bed:number;volume:number;heat:number;vx:number;vz:number;
-  incoming:number;outgoing:number;enthalpy:number;flowX:number;flowZ:number;fill:number;meltedAt:number;
+export interface LavaProfile{fill:number;heat:number;volume:number;vx:number;vz:number}
+export interface LavaCell extends LavaProfile{
+  x:number;z:number;bed:number;roughness:number;
+  incoming:number;outgoing:number;enthalpy:number;flowX:number;flowZ:number;meltedAt:number;
 }
 type Spring={x:number;z:number;bed:number;age:number};
 type Pulse=(x:number,y:number,z:number,kind:'pressure'|'eruption'|'cooling')=>void;
@@ -23,6 +24,7 @@ export class LavaField{
   readonly springs:Spring[]=[];
   private obstacles:StaticObstacle[]=[];
   private bucket=0;
+  private sample={} as LavaProfile;
   private pending=new Map<number,LavaCell>();
   private dest:Array<LavaCell|undefined>=[];
   private weights=new Float32Array(4);
@@ -73,7 +75,9 @@ export class LavaField{
     this.pulse(u,y,v,'pressure');return true;
   }
   private create(x:number,z:number,bed:number):LavaCell{
-    return {x,z,bed,volume:0,heat:0,vx:0,vz:0,incoming:0,outgoing:0,enthalpy:0,flowX:0,flowZ:0,fill:0,meltedAt:-1};
+    // Cool rock and porous ash form broad lobes even on an exactly level table.
+    const roughness=.28*hash2(x,z,this.map.worldSeed+833)+.72*vnoise(.46*x+.21*z,.46*z-.21*x,this.map.worldSeed+901);
+    return {x,z,bed,roughness,volume:0,heat:0,vx:0,vz:0,incoming:0,outgoing:0,enthalpy:0,flowX:0,flowZ:0,fill:0,meltedAt:-1};
   }
   private feed(){
     const dt=LAVA.step;
@@ -120,7 +124,7 @@ export class LavaField{
         if(this.blocked(tx+.5,tz+.5,bed))continue;
         b=this.create(tx,tz,bed);this.pending.set(id,b);
       }
-      const rate=Math.min(.46,gap-.018,head-sill+.025)*(.65+.55*hash2(tx,tz,this.map.worldSeed+833));
+      const rate=Math.min(.46,gap-.018,head-sill+.025)*(.2+1.45*b.roughness);
       this.weights[i]=rate;this.dest[i]=b;total+=rate;
     }
     if(total<=0)return;
@@ -147,11 +151,11 @@ export class LavaField{
       const held=a.volume-a.outgoing;
       a.volume=held+a.incoming;
       const t=(held*a.heat+a.enthalpy)/Math.max(.0001,a.volume);
-      a.heat=clamp(t-LAVA.step/LAVA.cool*(1.32-.48*clamp(a.volume*5)));
+      a.heat=clamp(t-LAVA.step/LAVA.cool*(1.31-.46*clamp(a.volume*5)+.39*(.5-a.roughness)));
       if(a.heat<=0||a.volume<.0001){this.cells.delete(id);continue;}
       a.vx=.67*a.vx+.33*Math.tanh(a.flowX*12);
       a.vz=.67*a.vz+.33*Math.tanh(a.flowZ*12);
-      a.fill=clamp(a.volume/.062)*clamp(a.heat*6);
+      a.fill=clamp(a.volume/.067)*clamp(a.heat*3.48);
       const snow=this.map.snow;
       if(a.heat>LAVA.hot&&a.fill>=LAVA.edge&&snow?.lowland&&snow.refill(false)-a.meltedAt>.009){
         snow.meltVolcanicCell(a.x,a.z);a.meltedAt=snow.refill(false);
@@ -168,16 +172,26 @@ export class LavaField{
     }
     if(!this.active)this.bucket=0;
   }
+  // Evaluate the same four samples for a foot contact and a mesh vertex.
+  profile(a:LavaCell,u:number,v:number,out:LavaProfile){
+    const du=Math.abs(u-.5),dv=Math.abs(v-.5);
+    const bx=a.x+Math.sign(u-.5),bz=a.z+Math.sign(v-.5);
+    const b=this.cell(bx,a.z),c=this.cell(a.x,bz),d=this.cell(bx,bz);
+    const w=(1-du)*(1-dv),s=du*(1-dv),t=(1-du)*dv,q=du*dv;
+    const A=w*a.fill,B=s*(b?.fill??0),C=t*(c?.fill??0),D=q*(d?.fill??0);
+    out.fill=A+B+C+D;
+    out.heat=(A*a.heat+B*(b?.heat??0)+C*(c?.heat??0)+D*(d?.heat??0))/Math.max(.0001,out.fill);
+    out.volume=w*a.volume+s*(b?.volume??0)+t*(c?.volume??0)+q*(d?.volume??0);
+    out.vx=w*a.vx+s*(b?.vx??0)+t*(c?.vx??0)+q*(d?.vx??0);
+    out.vz=w*a.vz+s*(b?.vz??0)+t*(c?.vz??0)+q*(d?.vz??0);
+  }
   hotAt(x:number,y:number,z:number){
     const ix=Math.floor(x),iz=Math.floor(z);
     const a=this.cell(ix,iz);
-    if(!a||a.heat<LAVA.hot||a.fill<LAVA.edge)return false;
-    const dx=x-ix-.5,dz=z-iz-.5,u=Math.abs(dx),v=Math.abs(dz);
-    const bx=ix+Math.sign(dx),bz=iz+Math.sign(dz);
-    const cover=(1-v)*((1-u)*a.fill+u*(this.cell(bx,iz)?.fill??0))
-      +v*((1-u)*(this.cell(ix,bz)?.fill??0)+u*(this.cell(bx,bz)?.fill??0));
-    if(cover<LAVA.edge)return false;
+    if(!a)return false;
+    this.profile(a,x-ix,z-iz,this.sample);
+    if(this.sample.fill<LAVA.edge||this.sample.heat<LAVA.hot)return false;
     const bed=this.map.surfaceHeightAt(x,z);
-    return y>=bed-.26&&y<=bed+Math.min(.55,a.volume)+.18;
+    return y>=bed-.26&&y<=bed+Math.min(.55,this.sample.volume)+.18;
   }
 }

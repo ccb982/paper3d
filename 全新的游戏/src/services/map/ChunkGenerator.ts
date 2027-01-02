@@ -28,7 +28,7 @@ import { hash2, vnoise } from './TerrainNoise';
 import { planBuildingTile, type BuildingPlan } from './decor/InteriorPlan';
 import { landformForChunk, REGION_CHUNKS, RIVER_DATUM } from './WorldLandforms';
 import { routePlan } from './LandformRoutes';
-import { regionalSites, type RegionalSite } from './RegionalSites';
+import { COURT,regionalSites, type RegionalSite } from './RegionalSites';
 import { isRegion } from './RegionStyle';
 import { finishHint } from './RegionalFinish';
 import { is325Chunk } from './TerrainPresets';
@@ -124,6 +124,8 @@ export interface ChunkData {
   /** 原始建筑占地与室内墙位，独立于可击穿的顶板。 */
   building?: BuildingPlan;
   regionalSites?: RegionalSite[];
+  /** A court can straddle two or four streamed chunks. Centres are world metres. */
+  recitalCourts?:Array<{x:number;z:number}>;
   /** Visual neighbours (byte 0) and local vent coordinate (byte 1). */
   finishHints?: Uint16Array;
   /** Authored internal staircase order; navigation consumes the same plan as rendered ramps. */
@@ -542,6 +544,11 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     const data = toChunkData(ids, heights, chunkX, chunkZ, group, region.kind,caps);
     if(finishHints)data.finishHints=finishHints;
     if(devices)data.regionalSites=devices;
+    if(group==='leithanien'&&fixtures)for(const t of fixtures.values()){
+      if(t.kind!=='leithanien')continue;
+      const x=(rx*span+t.index%span)*4+2+COURT*t.dx,z=(rz*span+Math.floor(t.index/span))*4+2+COURT*t.dz;
+      if(Math.abs(x-chunkX*60-30)<35&&Math.abs(z-chunkZ*60-30)<35)(data.recitalCourts??=[]).push({x,z});
+    }
     data.landform = true;
     if (ramps) data.rampDirs=ramps;
     if(region.hasRiver)data.waterDatum=RIVER_DATUM;

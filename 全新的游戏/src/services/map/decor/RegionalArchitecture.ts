@@ -187,11 +187,23 @@ function facade(b:InteriorBatch,f:Facade,key:RegionName){
   }
 }
 
-function gallery(b:InteriorBatch,part:string){
+function gallery(b:InteriorBatch,part:string,hopper=false){
   if(part==='ore')return;
   if(part==='rail'||part==='timber'||part==='survey'){
     for(const z of [-1.5,-.5,.5,1.5])b.top(0,.039,z,2.18,.23,'wood',0x604332);
     for(const x of [-.77,.77])b.box(x,.056,0,.113,.069,3.98,0x85888a,'plain');
+    if(hopper){
+      for(const s of [-1,1])for(const v of [-.89,.89]){
+        b.box(s*.77,.262,v,.19,.396,.44,iron,'plain');
+        b.box(s*.864,.26,v,.078,.181,.185,brass,'plain');
+      }
+      b.box(0,.469,0,1.91,.236,2.77,iron,'plain');
+      b.wedge(0,.58,0,1.51,.91,2.12,2.04,2.586,0,0,0xab4d2d,'stone');
+      b.box(0,1.42,0,2.18,.18,2.69,iron,'plain');
+      for(const s of [-1,1])b.box(s*.976,1.271,0,.088,.153,2.49,0xe29d3a,'plain');
+      for(let j=0;j<10;j++)b.wedge(.652*Math.sin(j*2.7),1.51,.801*Math.cos(j*2.7),.674,.23+j%3*.159,.613,.27,.39,
+        -.066,.041,j%3===0?0x865039:0x503b34,'stone');
+    }
     if(part==='rail')return;
     for(const s of [-1,1]){
       b.box(4.98*s,2.39,0,.37,4.8,.48,0x72513a);
@@ -219,7 +231,7 @@ export function assembleArchitecture(cd:ChunkData){
   }
   for(const s of plan.shafts??[]){
     b.frame(s.index%15*4+2,s.y,Math.floor(s.index/15)*4+2,s.dx<0?1:s.dx>0?3:s.dz<0?2:0);
-    gallery(b,s.part);
+    gallery(b,s.part,s.hopper);
   }
   return b;
 }

@@ -4253,6 +4253,13 @@ export class WorldMode implements IGameMode {
       this.selectedSlot = 0; this.selectedQuickItem = 'default'; this.statsDirty = true;
       SaveSystem.save(this.session);
     }
+    if (spaceId === 'school_revenge' && result.outcome === 'win' && this.session) {
+      // 寒哥报仇成功 → 寒哥变成特雷西娅 + 特雷西娅的祝福遗物
+      this.dialogue?.start('visitor_hange_theresa_first');
+      this.player.controlLocked = true;
+      eventBus.emit('dialogue', { id: 'visitor_hange_theresa_first' });
+      SaveSystem.save(this.session);
+    }
     if (spaceId === 'jurassic' && this.session && this.itemManager) {
       const flags = this.session.story.flags;
       if (result.outcome === 'steal') {

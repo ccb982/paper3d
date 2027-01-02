@@ -5,6 +5,7 @@ import type {SpellWallPool} from '../../fx/SpellWallPool';
 import {PlantAftermath} from '../../fx/PlantAftermath';
 import type {Visibility} from '../../visibility';
 import type {DecorPropInstance} from '../ChunkManager';
+import type {LavaField} from '../LavaField';
 import {CHUNK_SIZE} from '../ChunkGenerator';
 import {chunkKeyOf,type RasterMap} from '../RasterMap';
 import {isCollectibleKey} from './CollectibleProps';
@@ -20,6 +21,7 @@ type Wall=Pick<SpellWallPool,'heatRevision'|'count'|'contains'>;
 export class PlantEnvironment{
   private readonly effects:PlantAftermath;
   private observedReset:number;
+  private readonly lavaChunks=new Set<number>();
   private cold=0;
   private storm=false;
   private fireRevision=0;
@@ -68,6 +70,22 @@ export class PlantEnvironment{
     this.effects.finishSample();
     this.dirty=false;
     this.elapsed=0;
+  }
+  // A wide flow can cover dozens of cells. Test each resident plant just
+  // once per damage tick and use the same burn/harvest state as a real fire.
+  lavaContact(field:LavaField){
+    this.lavaChunks.clear();
+    for(const a of field.cells.values()){
+      const key=chunkKeyOf(Math.floor(a.x/CHUNK_SIZE),Math.floor(a.z/CHUNK_SIZE));
+      if(this.lavaChunks.has(key))continue;
+      this.lavaChunks.add(key);
+      const list=this.registry.get(key);
+      if(!list)continue;
+      for(const p of list){
+        if(p.burn||!isCollectibleKey(p.key)||!field.hotAt(p.x,p.y+.1,p.z))continue;
+        this.raster.plantDamage.ignite(p);this.sample(p,false);this.dirty=true;
+      }
+    }
   }
   setCold(ice:number,storm=ice>0){
     if(ice===this.cold&&this.storm===storm)return;

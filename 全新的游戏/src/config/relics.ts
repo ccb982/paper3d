@@ -7,6 +7,29 @@
 import type { RelicItemConfig } from '../core/Session';
 
 export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
+
+  school_team_badge: {
+    id: 'school_team_badge',
+    name: '校队证章',
+    rarity: 4,
+    description: '通过鹰叫网络校队检测的证明。每日全属性 +3%（每多一件再 +0.5%）。',
+    texture: '/characters/protagonist/鹰叫王子.ftx3.gz',
+    effects: [
+      { type: 'stat_multiplier', perDay: 1.03, perDayStep: 0.005, scope: 'all' },
+    ],
+  },
+
+  theresa_blessing: {
+    id: 'theresa_blessing',
+    name: '特雷西娅的祝福',
+    rarity: 6,
+    description: '特雷西娅留给你的祝福。每日全属性 +12%（每多一件再 +2%），每秒回复 3 点生命（每多一件再 +1）。',
+    texture: '/characters/protagonist/寒哥.ftx3.gz',
+    effects: [
+      { type: 'stat_multiplier', perDay: 1.12, perDayStep: 0.02, scope: 'all' },
+      { type: 'regen', base: 3, perCopy: 1 },
+    ],
+  },
   black_crown: {
     id: 'black_crown',
     name: '魔王的黑冠',

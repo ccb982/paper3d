@@ -4,11 +4,12 @@ import type {MineDetail} from './MineBranch';
 import {hash2} from './TerrainNoise';
 import type {RegionName} from './RegionStyle';
 
+export const COURT=4.88;
 export type DeviceKind=RegionName|'survey'|'cart'|'winch'|'fan'|'pithead';
 export interface RegionalSite {
   kind:DeviceKind; index:number; y:number;
   // Forward unit vector in world space. For a beacon, reach ends on the far bank.
-  dx:number; dz:number; reach:number; bankPost?:boolean;
+  dx:number; dz:number; reach:number; bankPost?:boolean; crossRail?:boolean;
 }
 type Layout=Map<number,RegionalSite> & { reserved:Set<number>;extras:Map<number,MineDetail> };
 const cache=new WeakMap<readonly Cell[],Layout>();

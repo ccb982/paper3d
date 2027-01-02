@@ -36,12 +36,26 @@ export function openPitLayout(cells:readonly Cell[],n:number,seed:number,rx:numb
     if(heads.filter(h=>(h.y<-8)===deep).length>=2)break;
     if((candidate.y<-8)!==deep||heads.some(h=>apart(h.index,candidate.index)<9))continue;
     const {index,dx,dz,y,reach}=candidate;
-    heads.push({kind:'pithead',index,dx,dz,y,reach});
-    // Ore trolley rails stay on a continuous bench behind the hoist.
-    for(let j=1;j<=3;j++){
-      const k=index-j*(dx+dz*n),c=cells[k];
-      if(!c||c.height!==y||!clear(c))break;
-      extras.set(k,{part:'rail',dx,dz});
+    const head:RegionalSite={kind:'pithead',index,dx,dz,y,reach};
+    heads.push(head);
+    // Headframes on a narrow lip often have a rising wall behind them.
+    // Prefer a continuous siding along that bench, with a loaded ore tub.
+    const run=(ax:number,az:number)=>{
+      let length=0;
+      for(let j=1;j<=4;j++){
+        const X=index%n+j*ax,Z=Math.floor(index/n)+j*az,k=Z*n+X;
+        if(X<1||X>=n-1||Z<1||Z>=n-1||!clear(cells[k])||cells[k].height!==y||extras.has(k))break;
+        length++;
+      }
+      return {ax,az,length};
+    };
+    const back=run(-dx,-dz),left=run(-dz,dx),right=run(dz,-dx);
+    head.crossRail=left.length+right.length>back.length;
+    const tracks=head.crossRail?[left,right]:[back];
+    const main=tracks.reduce((a,b)=>a.length>=b.length?a:b);
+    for(const rail of tracks)for(let j=1;j<=rail.length;j++){
+      const {ax,az}=rail;
+      extras.set(index+j*(ax+az*n),{part:'rail',dx:ax,dz:az,hopper:rail===main&&j===2});
     }
   }
   ore.sort((a,b)=>b.score-a.score);

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {MOBILE_RUNTIME} from '../../platform/RuntimeBudget';
 import {simNow} from '../SimClock';
-import {LAVA,type LavaCell,type LavaField} from './LavaField';
+import {LAVA,type LavaCell,type LavaField,type LavaProfile} from './LavaField';
 
 // One dynamic batch for every active pool. The terrain is sampled only when
 // a tongue first reaches it, or a shot changes one of the local bed samples.
@@ -52,7 +52,7 @@ void main(){
   vec2 p=vField.xy;
   float t=clock;
   float grain=noise2(p*13.24);
-  float cover=vMelt.x+.135*(noise2(p*3.84)-.5)+.07*(grain-.5);
+  float cover=vMelt.x+.089*(noise2(p*3.84)-.5)+.041*(grain-.5);
   if(cover<${LAVA.edge})discard;
   float heat=vMelt.y,volume=vMelt.z;
   mat2 r=mat2(.84,-.54,.54,.84);
@@ -69,16 +69,16 @@ void main(){
   float crust=noise2(uv*6.86+2.7*warp);
   float surge=.035*sin(t*3.9+fold*7.+field*5.);
   float shell=.6*field+.31*fold+.19*crust+.066*grain+surge;
-  float core=smoothstep(.46,.79,shell+channel*.19+.16*heat+.13*volume-.123);
-  float front=smoothstep(.46,.78,cover);
-  float glow=clamp(.05+.84*core+.33*channel+.14*grain,0.,1.)*(.65+.35*front);
+  float core=smoothstep(.535,.895,shell+channel*.13+.11*heat+.16*volume-.113);
+  float front=smoothstep(.508,.72,cover);
+  float glow=clamp(.02+.79*core+.43*channel+.07*grain,0.,1.)*(.52+.48*front);
   vec3 rock=mix(vec3(.017,.011,.016),vec3(.119,.078,.079),crust*grain+.21*field);
   vec3 warm=mix(vec3(.155,.012,.008),vec3(1.13,.061,.003),smoothstep(.04,.53,glow));
-  warm=mix(warm,vec3(1.91,.427,.012),smoothstep(.51,.91,glow));
-  warm+=vec3(.42,.51,.118)*smoothstep(.86,1.,glow)*(.52+.48*heat);
+  warm=mix(warm,vec3(1.61,.327,.007),smoothstep(.51,.91,glow));
+  warm+=vec3(.36,.343,.058)*smoothstep(.86,1.,glow)*(.34+.66*heat);
   float molten=smoothstep(${LAVA.hot}-.04,.57,heat+.075*(grain-.5)+.041*channel);
-  vec3 col=mix(rock,warm,molten*mix(.52,1.,smoothstep(.12,.6,glow)));
-  col+=vec3(.46,.033,.004)*channel*smoothstep(.15,.43,heat);
+  vec3 col=mix(rock,warm,molten*(.22+.78*front)*mix(.21,1.,smoothstep(.084,.55,glow)));
+  col+=vec3(.41,.026,.004)*channel*front*smoothstep(.15,.43,heat);
   gl_FragColor=vec4(col,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -89,6 +89,7 @@ export class LavaSurface{
   readonly mesh:T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
   private buffer=new T.InterleavedBuffer(new Float32Array(LAVA.cap*verts*stride),stride).setUsage(T.DynamicDrawUsage);
   private revision=-1;
+  private sample={} as LavaProfile;
   private terrain=new WeakMap<LavaCell,Floor>();
   constructor(private field:LavaField,private scene:T.Scene){
     const g=new T.BufferGeometry(),indices=new Uint16Array(LAVA.cap*steps*steps*6);
@@ -125,18 +126,12 @@ export class LavaSurface{
     const f=this.field,heights=this.floor(a),data=this.buffer.array;
     let i=n*verts*stride;
     for(let j=0;j<=steps;j++)for(let k=0;k<=steps;k++){
-      const u=k/steps,v=j/steps,du=Math.abs(u-.5),dv=Math.abs(v-.5);
-      const bx=a.x+Math.sign(u-.5),bz=a.z+Math.sign(v-.5);
-      const b=f.cell(bx,a.z),c=f.cell(a.x,bz),d=f.cell(bx,bz);
-      const w=(1-du)*(1-dv),s=du*(1-dv),t=(1-du)*dv,q=du*dv;
-      const fill=w*a.fill+s*(b?.fill??0)+t*(c?.fill??0)+q*(d?.fill??0);
-      const heat=(w*a.heat*a.fill+s*(b?.heat??0)*(b?.fill??0)+t*(c?.heat??0)*(c?.fill??0)+
-        q*(d?.heat??0)*(d?.fill??0))/Math.max(.0001,fill);
-      const h=w*a.volume+s*(b?.volume??0)+t*(c?.volume??0)+q*(d?.volume??0);
+      const u=k/steps,v=j/steps,m=this.sample;
+      f.profile(a,u,v,m);
+      const h=m.volume*Math.min(1,Math.max(0,(m.fill-.45)*3.2));
       data[i++]=a.x+u;data[i++]=heights[j*side+k]+.017+h;data[i++]=a.z+v;
-      data[i++]=fill;data[i++]=heat;data[i++]=h;
-      data[i++]=w*a.vx+s*(b?.vx??0)+t*(c?.vx??0)+q*(d?.vx??0);
-      data[i++]=w*a.vz+s*(b?.vz??0)+t*(c?.vz??0)+q*(d?.vz??0);
+      data[i++]=m.fill;data[i++]=m.heat;data[i++]=h;
+      data[i++]=m.vx;data[i++]=m.vz;
     }
   }
   update(){
@@ -149,7 +144,7 @@ export class LavaSurface{
     bounds.makeEmpty();
     const p=new T.Vector3();
     for(const a of field.cells.values()){
-      if(a.fill<LAVA.edge)continue;
+      if(a.fill<.006)continue;
       this.write(a,n++);
       bounds.expandByPoint(p.set(a.x+.5,a.bed,a.z+.5));
     }

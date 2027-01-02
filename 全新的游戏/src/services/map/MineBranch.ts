@@ -3,7 +3,7 @@ import type { Cell } from './WorldLandforms';
 /** Local grid in the same rotated frame as the cave. A tile can only contain
  * one tunnel floor. Keep switchbacks separated by untouched solid rock. */
 export type MinePart = 'timber'|'survey'|'cart'|'winch'|'fan'|'ore'|'rail';
-export interface MineDetail {part:MinePart; dx:number; dz:number}
+export interface MineDetail {part:MinePart; dx:number; dz:number; hopper?:boolean}
 interface Section {y:number; detail?:MineDetail; vault?:number}
 const index=(u:number,v:number)=>(v+32)*64+u+32;
 const gallery=new Map<number,Section>();

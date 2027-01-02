@@ -135,12 +135,14 @@ export class SnowField {
         if(Math.abs(dx)+Math.abs(dz)>12)continue;
         const a=Math.abs(dx*site.dz-dz*site.dx-(site.bankPost?1.42:0));
         const b=dx*site.dx+dz*site.dz;
-        const line=site.kind==='columbia'||site.kind==='siesta'||site.kind==='leithanien';
+        const line=site.kind==='columbia'||site.kind==='siesta';
         const edge=line?Math.max(a-(site.kind==='siesta'?.6:1.55),-b-1.42,b-8.74):
           Math.max(a,b,-b)-(site.bankPost?.74:1.67);
         d*=smooth((edge+.15+.33*(drift-.5))/.74);
       }
     }
+    if(cd.recitalCourts)for(const p of cd.recitalCourts)
+      d*=smooth((Math.hypot(x-p.x,z-p.z)-3.63+.2*(drift-.5))/.74);
     const vent=(cd.finishHints?.[i]??0)>>8;
     if(vent){
       const vx=x-Math.floor(x/4)*4-2-ventOffset(vent);

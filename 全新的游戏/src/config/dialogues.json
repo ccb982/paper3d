@@ -225,18 +225,41 @@
     "visitor_hange": {
       "speaker": "寒哥",
       "portrait": "/characters/protagonist/寒哥.ftx3.gz",
-      "start": "n1",
+      "start": "story1",
       "nodes": {
-        "n1": {
-          "text": "哟，路过就来看看。今天还顺利吗？",
-          "next": "n2"
+        "story1": {
+          "text": "我爹在晋升六星的那天，被邪恶的校队冲进来，硬生生给弄成了五星。",
+          "next": "story2"
         },
-        "n2": {
-          "text": "别只顾着往前跑，记得回舰船休整。",
-          "next": "n3"
+        "story2": {
+          "text": "后来我得知，是鹰叫网络的校队干的好事。我就去鹰叫网络讨要公道。",
+          "next": "story3"
         },
-        "n3": {
-          "text": "那就下次见了。",
+        "story3": {
+          "text": "结果我被他们骗到了黑流树海……然后，我变成了一条狗。",
+          "choices": [
+            {
+              "text": "我有校队证章。我去给你报仇！",
+              "action": "space:school_revenge",
+              "cond": {
+                "relic": "school_team_badge"
+              }
+            },
+            {
+              "text": "特雷西娅……",
+              "next": "theresa_line",
+              "cond": {
+                "flag": "hange_theresa"
+              }
+            },
+            {
+              "text": "我会记住的。",
+              "action": "stay"
+            }
+          ]
+        },
+        "theresa_line": {
+          "text": "……博士，好久不见。我是特雷西娅。寒哥的愿望已经了结，能这样留在你身边，真好。",
           "end": true
         }
       }
@@ -681,6 +704,11 @@
             {
               "kind": "flag",
               "key": "yjwangzi_alliance"
+            },
+            {
+              "kind": "relic",
+              "id": "school_team_badge",
+              "count": 1
             }
           ],
           "end": true
@@ -857,6 +885,29 @@
       "nodes": {
         "line": {
           "text": "臭中杯",
+          "end": true
+        }
+      }
+    },
+    "visitor_hange_theresa_first": {
+      "speaker": "特雷西娅",
+      "portrait": "/characters/protagonist/寒哥.ftx3.gz",
+      "start": "line",
+      "nodes": {
+        "line": {
+          "text": "谢谢你为寒哥报了仇。我是特雷西娅……终于能以这副模样来见你了。这份祝福，请收下。",
+          "effects": [
+            {
+              "kind": "relic",
+              "id": "theresa_blessing",
+              "count": 1
+            },
+            {
+              "kind": "flag",
+              "key": "hange_theresa",
+              "value": 1
+            }
+          ],
           "end": true
         }
       }

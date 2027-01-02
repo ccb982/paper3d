@@ -11,6 +11,8 @@ import {InteriorBatch} from './src/services/map/decor/InteriorBatch';
 import {squall} from './src/services/render/BlizzardWeather';
 import {advanceSimClock} from './src/services/SimClock';
 import {ventOffset} from './src/services/map/RegionalFinish';
+import {RasterMap} from './src/services/map/RasterMap';
+import {SceneFirePool} from './src/services/fx/SceneFirePool';
 import {generateChunk} from './src/services/map/ChunkGenerator';
 import {regionNames} from './src/services/map/RegionStyle';
 import {buildTileRenderConfig} from './src/services/map/TileRenderConfig';
@@ -78,7 +80,7 @@ const w={scene,player:{position:p},swarm:{count:0,pool:{count:0}},notice(){},
     surfaceHeightAt:(x,z)=>z>=cut?-5:0,canApproach:()=>true},
   chunks:{queryPropsNear:()=>null,water:{blockLevelOf:k=>k===worldBlockKey(7,8)?.28:undefined}},
   fires:{ignite(...args){fires.push(args)}}};
-for(const kind of [...regionNames,'leithanien','siesta']){
+for(const kind of [...regionNames,'leithanien','siesta','pithead']){
   site={index:112,kind,dx:0,dz:1,y:0,reach:8};
   const a=new RegionalEncounter(w);
   const tick=dt=>{age(dt);a.scan(dt,true);a.present(dt,fx,vis);};
@@ -107,8 +109,15 @@ for(const kind of [...regionNames,'leithanien','siesta']){
     assert.equal(foe.terrainTempo,fast?1.2:.8);
     tick(.71);
     assert.equal(played.filter(r=>r.name==='leithanien-'+(fast?'fast':'slow')).length,fast?2:1);
+    p.x=30;p.z=34.88;tick(.28);
+    assert.ok(played.some(r=>r.name==='leithanien-focus'&&r.space==='upright'));
+    tick(2.74);assert.ok(played.some(r=>r.name==='leithanien-concord'&&r.space==='ground'));
   }else{
     tick(1.7);assert.ok(a.interact(),kind);tick(.24);
+    if(kind==='pithead'){
+      tick(3.63);assert.ok(played.some(r=>r.name==='rim-hoist'&&r.y>3));
+      tick(.4);assert.equal(played.filter(r=>r.name==='rim-hoist').length,1);
+    }
     if(kind==='kjerag'){
       assert.equal(ground,1);tick(5.64);assert.equal(ground,1);
       tick(.2);assert.equal(ground,0);tick(1.5);
@@ -121,6 +130,20 @@ for(const kind of [...regionNames,'leithanien','siesta']){
   }
   a.leave();assert.equal(ground,0);assert.equal(handles.size,0);assert.equal(scene.children.length,0);
   a.dispose();
+}
+{
+  const raster=new RasterMap(417),pool=new SceneFirePool();
+  for(let cx=-2;cx<1;cx++)for(let cz=4;cz<=6;cz++)raster.ensureData(cx,cz);
+  const a=new RegionalEncounter({...w,raster,fires:pool});
+  p.x=-50.5;p.y=0;p.z=346.5;played.length=0;
+  const tick=()=>{age(.125);a.scan(.125,true);a.effects.present(.125,fx,vis,p,a.live.values());pool.update(.125,null);};
+  tick();
+  raster.digCells(-1,5,[{lx:9,lz:46,layers:2}]);assert.ok(a.breach(p.x,p.z));
+  for(let i=0;i<32;i++)tick();
+  assert.ok(played.some(r=>r.name==='siesta-lava'&&r.space==='upright'));
+  const spark=played.find(r=>r.name==='siesta-kindle');
+  assert.ok(spark&&spark.space==='ground'&&pool.touchActor(spark.x,spark.y,spark.z)===1);
+  a.dispose();pool.clear();assert.equal(handles.size,0);
 }
 assert.deepEqual([...found].sort(),[...registered].sort());
 const places=[[-462,322],[338,-634],[-46,342],[358,850],[46,-942],[-566,-846],[278,126],[-822,1054]];

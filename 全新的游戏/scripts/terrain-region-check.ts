@@ -314,7 +314,9 @@ async function main(){
   const {x,z,t}=spot;
   const cx=Math.round(x/60),cz=Math.round(z/60);
   for(let a=cx-2;a<=cx+1;a++)for(let b=cz-2;b<=cz+1;b++)raster.ensureData(a,b);
-  for(let a=cx-1;a<=cx;a++)for(let b=cz-1;b<=cz;b++)addChunk(a,b);
+  // A 50 m drop reveals the opposite benches well beyond a normal
+  // inspection window. Include the real far wall behind the lower switchback.
+  for(let a=cx-(pit?2:1);a<=cx;a++)for(let b=cz-(pit?2:1);b<=cz;b++)addChunk(a,b);
   const lead=pit?1.69:region==='leithanien'?3.69:region==='iberia'||region==='siesta'||region==='columbia'?2.8:1.25;
   const tall=region==='iberia'||region==='victoria';
   if(tall&&!params.has('dist'))distance=21;
@@ -322,7 +324,7 @@ async function main(){
   if(region==='leithanien'&&!params.has('dist'))distance=18;
   target.set(x+t.dx*lead,t.y+(pit?1.93:tall?2.12:region==='kjerag'?1.47:.81),z+t.dz*lead);
   yaw=Math.atan2(t.dx,t.dz)+(region==='siesta'||region==='iberia'||region==='columbia'?-1.03:-.58);
-  if(pit)yaw+=2.31;
+  if(pit){yaw+=2.86;pitch=.47;}
   if(region==='leithanien')pitch=.802;
   const original=target.clone(),angle=yaw,dist=distance,initialPitch=pitch;
   locateSnow();raster.beginDay(day);
@@ -342,7 +344,7 @@ async function main(){
     extra('dig','向下打一发',dig);
   }else if(region==='rim'){
     extra('pit',pit?'返回勘探站':'露天矿场',()=>location.search=link('pit',pit?'0':'1'));
-    if(pit)extra('overlook','俯看矿道',()=>{target.set(98,-12,1108);pitch=.98;yaw=.63;zoom(59);});
+    if(pit)extra('overlook','俯看矿道',()=>{target.set(97,-11,1101);pitch=1.14;yaw=.37;zoom(54);});
   }
   el('reset').onclick=()=>{target.copy(original);yaw=angle;distance=dist;pitch=initialPitch;reset();frame(0);};
   el('close').onclick=()=>zoom(9);el('far').onclick=()=>zoom(32);

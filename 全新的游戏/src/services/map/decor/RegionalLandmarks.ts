@@ -1,9 +1,11 @@
+import {COURT} from '../RegionalSites';
+export {COURT};
 import type {InteriorBatch} from './InteriorBatch';
 
 // Shared metal, lamp and enamel entries in the outdoor finish palette.
 const iron=0x303945,steel=0x44515c,alloy=0x87949f,gold=0xc3975c,brass=0x916538;
 const violet=0xdeacfa,light=0xffd58e,amethyst=0x875ab8,plum=0x372640,ivory=0xd7c1aa;
-export const COURT=4.88,HOIST_Z=4.28,SHEAVE_Y=6.57;
+export const HOIST_Z=4.28,SHEAVE_Y=6.57;
 const pi=Math.PI;
 function crystal(b:InteriorBatch,x:number,y:number,z:number,r:number,h:number){
   b.vessel(x,y,z,[[0,.003],[h*.33,r],[h*.39,r*.93],[h*.57,r*.86],[h,.001]],
@@ -77,12 +79,13 @@ export function recitalCourt(a:InteriorBatch,ring:InteriorBatch){
 
 // A-frames, triangulated cantilever and dual ropes span the measured drop.
 // The rope batch is scaled from its upper attachment as the loaded skip rises.
-export function pithead(a:InteriorBatch,skip:InteriorBatch,rope:InteriorBatch){
+export function pithead(a:InteriorBatch,skip:InteriorBatch,rope:InteriorBatch,crossRail:boolean){
   const red=0xb34b2c,primer=0x793624,ochre=0xeaa43e,black=0x282731;
   const z=HOIST_Z;
   a.top(0,.026,0,4.2,3.98,'shade');
   for(const s of [-1,1]){
-    a.box(.77*s,.06,-1.23,.113,.069,1.52,alloy,'plain');
+    if(crossRail)a.box(0,.06,.77*s,4,.069,.113,alloy,'plain');
+    else a.box(.77*s,.06,-1.23,.113,.069,1.52,alloy,'plain');
     for(const v of [-1.34,1.26]){
       a.wedge(s*1.443,-.066,v,.871,.55,.918,.637,.681,0,0,0x746459,'stone');
       a.box(s*1.443,.55,v,.723,.158,.679,steel,'plain');

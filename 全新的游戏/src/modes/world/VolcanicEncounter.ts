@@ -7,7 +7,7 @@ import {ventOffset} from '../../services/map/RegionalFinish';
 import {hash2} from '../../services/map/TerrainNoise';
 import type {DisasterWorld} from './DisasterEncounter';
 
-type World=Pick<DisasterWorld,'swarm'|'entities'|'player'|'fires'|'raster'|'notice'|'scene'>;
+type World=Pick<DisasterWorld,'swarm'|'entities'|'player'|'fires'|'raster'|'notice'|'scene'|'chunks'>;
 type Point={x:number;y:number;z:number};
 type GroundActor=EntityBase & {
   airborne?:boolean;isAir?:boolean;dormant?:boolean;isTerrainClimbing?:boolean;isClimbing?:boolean;
@@ -92,6 +92,7 @@ export class VolcanicEncounter{
   }
   private burn(){
     const {player,entities,swarm}=this.w;
+    this.w.chunks.vegetation?.lavaContact(this.field);
     this.contact(player);
     entities.fillBasesInto(this.actors);
     for(const e of this.actors){
