@@ -20,6 +20,7 @@
 //   · 半透明：depthWrite=false；WaterDepthCompositor handles per-pixel water/transparent ordering.
 // ============================================================
 
+import { simNow } from '../SimClock';
 import * as THREE from "three";
 import { winter } from "../render/BlizzardWeather";
 import { MOBILE_RUNTIME } from "../../platform/RuntimeBudget";
@@ -676,7 +677,7 @@ export class WaterMaterial extends THREE.ShaderMaterial {
   addImpact(x: number, z: number, strength: number, fromPlayer = false): void {
     // ★ 视锥 + 距离剔除（先裁剪，再谈 LOD）
     if (!this.rippleInView(x, z)) return;
-    const now = performance.now() * 0.001;
+    const now = simNow();
     // ★★ 玩家：无上限（全槽可用 + 强制放置）
     if (fromPlayer) {
       this.placeImpact(0, IMPACT_SLOTS, x, z, strength, now, true);

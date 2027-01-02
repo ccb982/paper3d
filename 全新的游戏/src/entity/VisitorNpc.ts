@@ -15,6 +15,7 @@
 // 生成名额、到访提示、舰内交互站/落账 = 访客系统（上层）装配，基类不碰 UI。
 // ============================================================
 
+import { simNow } from '../services/SimClock';
 import type * as THREE from 'three';
 import { CharacterBase } from './CharacterBase';
 import type { EntityBase, EntityHitPoint } from './EntityBase';
@@ -347,7 +348,7 @@ export class VisitorNpcBase extends CharacterBase {
 
   /** 玩家侧伤害累计（窗口过期清零；达到阈值 → 逃跑） */
   private trackPlayerDamage(dmg: number, source: EntityBase | null): void {
-    const now = performance.now() / 1000;
+    const now = simNow();
     if (now - this.dmgWindowStart > this.fleeWindow) {
       this.dmgWindowStart = now;
       this.dmgWindow = 0;

@@ -9,6 +9,7 @@
 // 3D 世界不知道它怎么烘焙；它不知道 3D 世界/相机/子弹实例。
 // 唯一接口 = 一张纹理（全部子弹的渲染器统一采样）。
 
+import { simNow } from '../SimClock';
 import * as THREE from 'three';
 import { OffscreenBake } from '../render/OffscreenBake';
 import { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
@@ -226,7 +227,7 @@ export class BulletVisual extends OffscreenBake {
 
   /** 离屏烘焙：模板裁剪 + VAT 位移 + 流体合成 → 一张纹理 */
   private bakeFrame(): void {
-    const time = performance.now() / 1000;
+    const time = simNow();
     const useFluid = !!this.fluid;
 
     for (const em of this.entities) {

@@ -22,16 +22,19 @@ export class HaimaoWorker {
   }
   update(dt:number, sample:(dt:number,observationDt:number)=>Request):Frame | undefined {
     if (this.error) throw Error(this.error);
-    this.observationElapsed += Math.max(0,dt);
-    this.elapsed = Math.min(.15,this.elapsed + Math.max(0,dt));
+    const gameDt = Number.isFinite(dt) ? Math.max(0,dt) : 0;
+    this.observationElapsed += gameDt;
+    // Do not clip accrued game time when the Worker is busy. Keep bounded packets but carry debt.
+    // Initialization is not a combat interval; the simulation clock starts at its first returned pose.
+    if (this.started) this.elapsed += gameDt;
     if (this.busy) {
-      this.waiting += dt;
+      this.waiting += gameDt;
       if (this.waiting > (this.started ? 5 : 20)) throw Error('海猫物理线程未响应');
       return;
     }
     const ready = this.output;
     this.output = undefined;
-    if (ready) this.started = true;
+    if (ready && !this.started) { this.started = true; this.elapsed += gameDt; }
     if (!this.started || this.elapsed >= 1/60 - 1e-8) {
       const req = sample(this.started ? Math.min(.1,this.elapsed) : 0,this.observationElapsed);
       this.observationElapsed = 0;

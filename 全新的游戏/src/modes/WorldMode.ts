@@ -60,7 +60,7 @@ import { TurretAlly, TURRET_CONFIG, TURRET_MERGED_HP_SCALE, type TurretKind } fr
 import { TurretImpactFx } from '../services/fx/TurretImpactFx';
 import { buildEnemyTargetCandidates } from './world/TargetCandidates';
 import { landingCamera, tryStartLandingShot, updateLandingShot, playerExitPoint } from './world/LandingCamera';
-import { setSimNow, simNow } from '../services/SimClock';
+import { simNow, advancePeriodicTimer, advanceCooldown } from '../services/SimClock';
 import { wireCommanderPorts } from './world/CommanderWiring';
 import { installEngineWiring } from './world/EngineWiring';
 import { ExplorationGuardSites } from '../systems/world/ExplorationGuardSites';
@@ -1995,16 +1995,13 @@ export class WorldMode implements IGameMode {
 
     // ---- ★ 遗物周期补给（祖宗发射器）：进入战场后每 interval 秒补 1（背包满则保持就绪重试） ----
     for (const t of this.timedRelics) {
-      t.timer += dt;
-      if (t.timer < t.interval) continue;
-      // ★ 周期补给严格进玩家背包（不进飞船仓）：满了保持就绪，下一帧重试
-      const g = this.itemManager?.grantItem(t.itemId, 1, 'relic_tick');
-      if (g?.ok) {
-        t.timer -= t.interval;
+      // dt is the authoritative scaled simulation delta from the main loop. Inactive scenes do not earn supplies.
+      t.timer = advancePeriodicTimer(t.timer, t.interval, dt, () => {
+        const g = this.itemManager?.grantItem(t.itemId, 1, 'relic_tick');
+        if (!g?.ok) return false;
         this.announceGrant(true, g.itemId, g.count);
-      } else {
-        t.timer = t.interval; // 背包满：保持就绪，下一帧重试
-      }
+        return true;
+      });
     }
 
     // ★ 战斗道具播放：装备贴片帧动画驱动（带相机 → 影子 LOD/昼夜浓度）
@@ -2021,7 +2018,7 @@ export class WorldMode implements IGameMode {
 
     // AI 上下文
     this.aiCtx.dt = dt;
-    this.aiCtx.time += dt;
+    this.aiCtx.time = simNow();
     this.aiCtx.findTarget = () => ({ x: pp.x, y:this.player.position.y,z: pp.y,aimY:this.player.hitAnchorY(),actor:this.player });
     this.aiCtx.focusX = pp.x;
     this.aiCtx.focusZ = pp.y;
@@ -2046,7 +2043,7 @@ export class WorldMode implements IGameMode {
       // ★ Boss 局（用户定 2026-09-30）：**去掉事态函数**——dayT01=1 → p=1 总攻锁定、
       //   环收为一点、满额放行：落地即无脑冲家（普通局才走落地曲线）。
       hooks.dayT01 = this.bossRun ? 1 : renderManager.expeditionProgress;
-      this.simT += dt; setSimNow(this.simT);   // ★ 模拟时钟单源（蜂群全部玩法计时读它）
+      this.simT += dt;   // Active battle stopwatch, derived from the shared game delta.
       const _tSw = performance.now();
       if (!this.night?.exclusive) this.swarm.update(dt, hooks);
       worldPerf.swarmMs = performance.now() - _tSw;
@@ -2359,7 +2356,7 @@ export class WorldMode implements IGameMode {
 
     // ---- 玩家发射（★ 默认攻击走原路径：不消耗弹药；弹药出池留待后续弹药武器接入） ----
     //    ★ 基础间隔 0.9s（2026-09-10 用户定调）× 攻速修正（装备/遗物 attackSpeed 点数）
-    this.bulletCooldown -= dt;
+    this.bulletCooldown = advanceCooldown(this.bulletCooldown, dt);
     if (this.phase === 'explore' && handsFree && !this.player.dead && !this.dialogue.isActive
       && !this.worldUIManager.isMapPanelOpen && !this.worldUIManager.isAllyRosterOpen // ★ 地图上拖拽/点击不触发开火
       && this.bulletCooldown <= 0 && (input.held.attack || attackPressed)) {
@@ -3961,10 +3958,10 @@ export class WorldMode implements IGameMode {
       && Math.hypot(P.lx - landing.x, P.lz - landing.z) < 1.0
       && Math.abs(P.r - tableR) < 0.5;
     if (same) {
-      this.swarm.data.commitPlan(performance.now() / 1000);   // ★ 预计算就绪：只提交（几毫秒）
+      this.swarm.data.commitPlan(simNow());   // ★ 预计算就绪：只提交（几毫秒）
     } else {
       this.swarm.data.abortPlan();
-      this.swarm.data.planDefense(landing.x, landing.z, tableR, performance.now() / 1000, sp.x, sp.z);
+      this.swarm.data.planDefense(landing.x, landing.z, tableR, simNow(), sp.x, sp.z);
     }
     worldPerf.planMs = performance.now() - _tPlan;
     worldPerf.planAnalyzeMs = this.swarm.data.planPerf.analyze;
@@ -4269,7 +4266,7 @@ export class WorldMode implements IGameMode {
   private updateNetherPortal(): void {
     const p = this.netherPortal;
     if (!p) return;
-    const t = performance.now() / 1000;
+    const t = simNow();
     p.mat.opacity = 0.58 + 0.22 * (0.5 + 0.5 * Math.sin(t * 3.4));
     p.light.intensity = 14 + 8 * (0.5 + 0.5 * Math.sin(t * 3.4 + 1.2));
   }

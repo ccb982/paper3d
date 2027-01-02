@@ -7,6 +7,7 @@
 // 调用方：WorldMode 每帧喂 player + enemies（探索期）；进舱/退模式停轨。
 // ============================================================
 
+import { simNowMs } from '../../services/SimClock';
 import type { CharacterBase } from '../../entity/CharacterBase';
 import {CHUNK_SIZE} from '../../services/map/ChunkGenerator';
 import type { RasterMap } from '../../services/map/RasterMap';
@@ -61,14 +62,14 @@ export class WaterFx {
     rec.z = p.z;
     // 走进水面（方块由非水 → 水，且脚底在水面以下 0.5m 内才算真正入水）
     if (liquid && !prevLiquid && p.y < datum+0.5) {
-      rec.rippleMs = performance.now();
+      rec.rippleMs = simNowMs();
       sharedWaterMaterial.addImpact(p.x, p.z, 0.8, isPlayer);
       if (isPlayer) playSfx('waterEnter', 400);
       return;
     }
     // 高处坠落 / 跳入：本帧穿过 y=0 水面 → 波幅随坠落速度增大
     if (liquid && prevY > datum+0.08 && p.y <= datum+0.08) {
-      rec.rippleMs = performance.now();
+      rec.rippleMs = simNowMs();
       const vy = Math.max(0, (prevY - p.y) / Math.max(dt, 1e-3));
       sharedWaterMaterial.addImpact(p.x, p.z, Math.min(1.6, 0.7 + vy * 0.15), isPlayer);
       if (isPlayer) playSfx('waterEnter', 400);
@@ -80,7 +81,7 @@ export class WaterFx {
     //   敌人只在**入水瞬间**给一次波纹（见上），后续涉水不再冒泡。
     const movedSpeed = dt > 1e-3 ? Math.hypot(p.x - prevX, p.z - prevZ) / dt : 0;
     if (isPlayer && liquid && p.y<datum+.5 && movedSpeed > 0.3) {
-      const now = performance.now();
+      const now = simNowMs();
       const gap = 340 - Math.min(movedSpeed, 10) * 28; // 慢走 0.3s 一泛，快跑 ~0.2s
       if (now - rec.rippleMs >= gap) {
         rec.rippleMs = now;

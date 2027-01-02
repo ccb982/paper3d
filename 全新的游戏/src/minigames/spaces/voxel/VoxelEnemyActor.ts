@@ -1,6 +1,7 @@
 // ============================================================
 // VoxelEnemyActor.ts —— 方块子空间敌人（复用旧敌军逻辑：索敌→追击→近战/远程攻击→死亡重生）
 // ============================================================
+import { advanceCooldown } from '../../../services/SimClock';
 import * as THREE from 'three';
 import type { FrameAssetSource } from '../../../services/fx/AssetSource';
 import type { FtxAsset } from '../../../vendor/player/FtxAsset';
@@ -160,7 +161,7 @@ export class VoxelEnemyActor implements ArenaTarget {
       return;
     }
 
-    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    this.attackCooldown = advanceCooldown(this.attackCooldown, dt);
     const px = ctx.playerPos.x, pz = ctx.playerPos.z, py = ctx.playerPos.y;
     const dx = px - this.x, dz = pz - this.z;
     const dist = Math.hypot(dx, dz) || 1;

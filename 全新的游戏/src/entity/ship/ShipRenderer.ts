@@ -10,6 +10,7 @@
 //   ③ 姿态组（YXZ：航向→俯仰→滚转）与旧占位版一致，飞行代码零改动。
 // ============================================================
 
+import { simNow } from '../../services/SimClock';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FxRendererBase } from '../../services/render/FxRendererBase';
@@ -80,7 +81,7 @@ export class ShipRenderer extends FxRendererBase {
     proc.nozzleMat.color.copy(this.nozzleBase).multiplyScalar(0.45 + 1.25 * th);
     const flames = proc.flames;
     if (flames.length === 0) return;
-    const now = performance.now() * 0.001;
+    const now = simNow();
     const len = 0.18 + 1.0 * th;
     for (let i = 0; i < flames.length; i++) {
       const f = flames[i];

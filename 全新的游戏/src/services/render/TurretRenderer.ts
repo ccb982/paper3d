@@ -14,6 +14,7 @@
 //     所以每层只有一张贴片，靠双面材质解决背面。
 // ============================================================
 
+import { simNow } from '../SimClock';
 import type * as THREE from 'three';
 import { FxRendererBase } from './FxRendererBase';
 import { FTXQuad } from './FTXQuad';
@@ -144,7 +145,7 @@ export class TurretRenderer extends FxRendererBase {
   /** 每帧姿态（EntityBase.render 在 render 之前调用）：
    *  有敌人 = 两层各按自己的速度转向敌人；无敌人 = 洗衣机看玩家、吹风机自转。 */
   setBillboard(_camera: THREE.Camera): void {
-    const now = performance.now() / 1000;
+    const now = simNow();
     const dt = this.lastT === 0 ? 0 : Math.min(0.1, Math.max(0, now - this.lastT));
     this.lastT = now;
 

@@ -1,3 +1,4 @@
+import { simNowMs } from '../../services/SimClock';
 import type { MiniGame, MiniGameHost } from '../MiniGameTypes';
 import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import { PAYMENT_MATERIALS, PrintingOrder, type PrintingOutcome } from './PrintingOrder';
@@ -260,7 +261,7 @@ export class PrintingGame implements MiniGame {
     if(!this.canTurn || this.pointer || this.displayed<0)return;
     // 以玩家最后看到的读数结算，避免低帧率下按键事件取到尚未显示的下一格。
     const power=this.displayed;
-    this.advanceTime(performance.now());
+    this.advanceTime(simNowMs());
     if(!this.wheel.strike(direction,power/100))return;
     this.mark.hidden=false;
     this.mark.style.bottom=power+'%';
@@ -271,7 +272,7 @@ export class PrintingGame implements MiniGame {
   }
   private animate():void {
     if(this.raf || this.disposed)return;
-    this.stamp=performance.now();
+    this.stamp=simNowMs();
     this.raf=requestAnimationFrame(this.frame);
   }
   private advanceTime(now:number):void {
@@ -281,10 +282,10 @@ export class PrintingGame implements MiniGame {
     if(this.wheel.active)this.wheel.step(dt);
     this.stamp=now;
   }
-  private frame=(now:number):void=>{
+  private frame=(_wallTimestamp:number):void=>{
     this.raf=0;
     if(this.disposed)return;
-    this.advanceTime(now);
+    this.advanceTime(simNowMs());
     if(this.wheel.broken && this.stage!=='broken'){
       this.stage='broken';
       this.releaseInput();
@@ -307,7 +308,7 @@ export class PrintingGame implements MiniGame {
     const p=this.dial!.point(e);
     if(p.radius<.17 || p.radius>1.07)return;
     e.preventDefault();
-    if(this.raf)this.advanceTime(e.timeStamp);
+    if(this.raf)this.advanceTime(simNowMs());
     if(!this.wheel.grab())return;
     this.pointer={id:e.pointerId,angle:p.angle,at:e.timeStamp};
     this.canvas.setPointerCapture(e.pointerId);
@@ -316,7 +317,7 @@ export class PrintingGame implements MiniGame {
   private sample(e:PointerEvent):void {
     const hand=this.pointer;
     if(!hand || hand.id!==e.pointerId || this.wheel.broken)return;
-    this.advanceTime(e.timeStamp);
+    this.advanceTime(simNowMs());
     const p=this.dial!.point(e);
     // 穿过轴心时角度不连续。重新接触轮缘再建立参照，不能凭空多转半圈。
     if(p.radius<.14){hand.angle=null;hand.at=e.timeStamp;return;}
@@ -354,6 +355,8 @@ export class PrintingGame implements MiniGame {
     this.pointer=null;
     this.wheel.release();
     if(id!=null && this.canvas.hasPointerCapture(id))this.canvas.releasePointerCapture(id);
+    // Reflect release immediately, even when the next game frame is throttled.
+    if (!this.disposed && this.dial && this.canvas.isConnected) this.draw();
   };
 
   private draw():void {

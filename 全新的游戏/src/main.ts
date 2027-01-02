@@ -8,6 +8,7 @@
 // 每个 Mode 拥有自己的私有领地，enter/exit 自管理
 // ============================================================
 
+import { advanceSimClock } from './services/SimClock';
 import * as THREE from 'three';
 import { EXPLORE_FOG } from './services/visibility';
 import { formatVramLine } from './services/debug/VramHud';
@@ -598,10 +599,12 @@ async function boot() {
         const dt = Math.min(0.1, left);
         let tn = performance.now();
         renderManager.update(dt);
+        const gameDt = renderManager.scaledDt;
+        if (currentMode) advanceSimClock(gameDt);
         tm += performance.now() - tn;
         if (currentMode) {
           tn = performance.now();
-          try { currentMode.update(dt); }
+          try { currentMode.update(gameDt); }
           catch (err) {
             lastError = (err as Error)?.message ?? String(err);
           }
@@ -984,6 +987,8 @@ async function boot() {
 
     // ★ 实时渲染域先推进（昼夜时间 + hitstop 时间缩放）→ 世界用缩放时间驱动
     renderManager.update(dt);
+    const gameDt = renderManager.scaledDt;
+    if (currentMode) advanceSimClock(gameDt);
 
     // ★ 天空/雾色跟随昼夜（放在 update 之后、render 之前，保证用的是本帧时间）
     updateSky();
@@ -1000,7 +1005,7 @@ async function boot() {
       const u0 = performance.now();
       // ★ 帧级异常兜底：update/render 抛错不再中断 rAF 循环（错误上屏，见 showRuntimeError）
       try {
-        currentMode.update(renderManager.scaledDt);
+        currentMode.update(gameDt);
         const u1 = performance.now();
         currentMode.render();
         const r1 = performance.now();

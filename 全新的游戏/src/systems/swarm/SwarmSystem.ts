@@ -9,7 +9,7 @@
 import { RasterMap } from '../../services/map/RasterMap';
 import { BOMBER_BLAST } from '../ai/aiconfig';
 import type { Visibility } from '../../services/visibility';
-import { simNow } from '../../services/SimClock';
+import { simNow, advanceCooldown } from '../../services/SimClock';
 import { entityPerf } from '../../entity/EntityPerf';
 import { eventBus } from '../../core/EventBus';
 import { finalizeDamage } from '../../services/combat/DamagePipeline';
@@ -526,7 +526,7 @@ export class SwarmSystem {
       (x, z, y) => unbuyGroundY(x, z, y),   // ★ 贴地/脱埋（与 L3 同口径）
       camera, focusX, focusZ,
       undefined, // maxDist：走默认（LOD_MAX_DIST）
-      performance.now() / 1000,
+      simNow(),
       vis,
     );
     entityPerf.swarmRender += (entityPerf.enabled ? performance.now() : 0) - t0;
@@ -609,7 +609,7 @@ export class SwarmSystem {
     const chasing = taunted || d <= engagementRadius(Math.max(p.aggro[i], engageR),desire) || aware;
 
     // ---- 攻击冷却 / 令牌释放 ----
-    p.attackCd[i] -= tick;
+    p.attackCd[i] = advanceCooldown(p.attackCd[i], tick);
     if (p.attackHold[i] > 0) {
       p.attackHold[i] -= tick;
       if (p.attackHold[i] <= 0 && p.hasToken[i]) {
@@ -740,7 +740,7 @@ export class SwarmSystem {
       if (leaderUid) distLead = Math.hypot(x - leaderX, z - leaderZ);
     }
     goneLog.push({
-      at: performance.now() / 1000, uid, carrier, killed, reason,
+      at: simNow(), uid, carrier, killed, reason,
       x, z, squadId: sq?.id ?? -1, leaderUid, leaderX, leaderZ, distLead,
       route, orderX, orderZ, dirKind, dirX, dirZ, tier,
     });
@@ -939,12 +939,12 @@ export class SwarmSystem {
 
   /** ★ 步骤 10：倾盆而出中（动态算力 + 全体免降格/免回收） */
   get counterActive(): boolean {
-    return performance.now() / 1000 < this.counterUntil;
+    return simNow() < this.counterUntil;
   }
 
   /** ★ 步骤 9：引擎侧信息面（BattalionView 的 squads 面；战术后续消费） */
   ratings(): SquadRating[] {
-    return this.squads.ratings(performance.now() / 1000);
+    return this.squads.ratings(simNow());
   }
 
   /** ★ P4 白名单探针：队路径重规划计数 */

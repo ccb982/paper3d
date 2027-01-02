@@ -10,6 +10,7 @@
 //   - 平面法线 = 世界 up（恒水平躺平，不随相机转）
 // 绘制方式（材质/实例化）完全自决，不知道纹理是怎么烘焙出来的。
 
+import { simNow } from '../SimClock';
 import * as THREE from 'three';
 import { BulletEntity } from '../combat/BulletEntity';
 
@@ -237,7 +238,7 @@ export class BulletRenderer {
    *   （头尾轴 = 速度 3D 共线 + 滚转到面积最大）→ writeRenderMatrix（零分配写入）。
    */
   sync(sources: ArrayLike<BulletInstanceSource>, camera: THREE.Camera): void {
-    this.material.uniforms.uTime.value = performance.now() / 1000;
+    this.material.uniforms.uTime.value = simNow();
     const m = this.matrices;
     const camPos = camera.position;
     for (let i = 0; i < this.capacity; i++) {

@@ -1,3 +1,4 @@
+import { simNowMs } from '../../services/SimClock';
 import { buildKind, type BuildKind } from '../../config/coverGeometry';
 import { CoverEntity, nearbyCovers } from '../../entity/CoverEntity';
 import { BuildingControls } from '../../ui/world/BuildingControls';
@@ -67,7 +68,7 @@ export class BuildingTool {
     const {hit,plan}=this.probe(ray,player,kind);
     const target=hit && hit.part instanceof CoverEntity &&
       Math.hypot(hit.point.x-player.x,hit.point.y-player.y,hit.point.z-player.z)<=12 ? hit.part : undefined;
-    const now=performance.now();
+    const now=simNowMs();
     if(target!==this.confirm||now>this.expires)this.confirm=undefined;
     if(this.controls.consume('X')&&target){
       if(this.confirm===target){

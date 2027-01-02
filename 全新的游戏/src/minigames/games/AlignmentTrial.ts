@@ -13,6 +13,7 @@
 //   err <= 0.04 → 100（完美区）；否则 100×(1-err) 线性到 0。
 // ============================================================
 
+import { simNowMs } from '../../services/SimClock';
 import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from '../../ui/shared/ftxFrameToCanvas';
 import { registerMiniGame } from '../registry';
@@ -82,6 +83,8 @@ export class AlignmentTrial implements MiniGame {
   private scores: number[] = [];
   /** 判定后的冷却时间戳（performance.now）；> now 表示不接受输入 */
   private lockUntil = 0;
+  private flashUntil = -1;
+  private finishAt = -1;
   /** 锁定期间最后一次得分（用于显示） */
   private lastErrPct = 0;
 
@@ -164,7 +167,7 @@ export class AlignmentTrial implements MiniGame {
       });
     });
 
-    this.startedAt = performance.now();
+    this.startedAt = simNowMs();
     this.raf = requestAnimationFrame(this.tick);
   }
 
@@ -238,7 +241,22 @@ export class AlignmentTrial implements MiniGame {
   }
 
   private tick = (): void => {
-    const now = performance.now();
+    const now = simNowMs();
+    if (this.flashUntil >= 0 && now >= this.flashUntil) {
+      if (this.flashEl) this.flashEl.style.opacity = '0';
+      this.flashUntil = -1;
+    }
+    if (this.finishAt >= 0) {
+      if (now >= this.finishAt) {
+        this.finishAt = -1;
+        const avg = this.scores.reduce((a, b) => a + b, 0) / Math.max(1, this.scores.length);
+        const hit = this.scores.filter((score) => score >= 80).length;
+        this.host?.finish(avg, `完成 ${hit}/${ROUNDS}，均分 ${Math.round(avg)}`);
+        return;
+      }
+      this.raf = requestAnimationFrame(this.tick);
+      return;
+    }
     if (now < this.lockUntil) {
       // 冷却中：保持下排不动（停在判定那一刻）
       this.raf = requestAnimationFrame(this.tick);
@@ -263,7 +281,7 @@ export class AlignmentTrial implements MiniGame {
 
   /** 判定一次 */
   private judge(): void {
-    const now = performance.now();
+    const now = simNowMs();
     if (now < this.lockUntil) return;      // 冷却中：忽略
     if (this.round >= ROUNDS) return;
 
@@ -277,7 +295,7 @@ export class AlignmentTrial implements MiniGame {
     // 闪光反馈
     if (this.flashEl) {
       this.flashEl.style.opacity = '1';
-      setTimeout(() => { if (this.flashEl) this.flashEl.style.opacity = '0'; }, 130);
+      this.flashUntil = now + 130;
     }
 
     this.round++;
@@ -286,17 +304,13 @@ export class AlignmentTrial implements MiniGame {
     if (this.round >= ROUNDS) {
       // 收尾：短暂停顿让玩家看到最后一次结果，再结算
       this.lockUntil = now + GAP_SECONDS * 1000;
-      setTimeout(() => {
-        const avg = this.scores.reduce((a, b) => a + b, 0) / Math.max(1, this.scores.length);
-        const hit = this.scores.filter((s) => s >= 80).length;
-        this.host?.finish(avg, `命中 ${hit}/${ROUNDS}，均分 ${Math.round(avg)}`);
-      }, GAP_SECONDS * 1000 + 120);
+      this.finishAt = this.lockUntil + 120;
       return;
     }
 
     // 下一轮：停顿后重新计时（相位归零，玩家可预期）
     this.lockUntil = now + GAP_SECONDS * 1000;
-    setTimeout(() => { this.startedAt = performance.now(); }, GAP_SECONDS * 1000);
+    this.startedAt = this.lockUntil;
   }
 
   private updateInfo(lastScore?: number): void {

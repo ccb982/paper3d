@@ -195,14 +195,14 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
     Object.assign(this.steerState, intent);
     this.climbOrdered = intent.climb === true;   // ★ 爬坡凭证（路线发放）
     this.climbPt = intent.climbPt;               // ★ 凭证点（爬坡执行比对用）
-    this.steerFreshUntil = performance.now() / 1000 + EnemyBase.STEER_TTL;
+    this.steerFreshUntil = simNow() + EnemyBase.STEER_TTL;
     // ★ E4a：收到 steer = 控制权交给 swarm（超时回落由 applySteerMovement 执行）
     this.controlSource = 'swarm';
   }
 
   /** 是否有新鲜 steer（steer 消费 / 调试用） */
   get hasFreshSteer(): boolean {
-    return this.steerState.source !== 'none' && performance.now() / 1000 <= this.steerFreshUntil;
+    return this.steerState.source !== 'none' && simNow() <= this.steerFreshUntil;
   }
 
   /** ★ E4a：消费 steer（编队槽位求导 + 局部避障 + 位移）；超时未刷新 → 回落 local */
@@ -513,7 +513,7 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
     if (t) {
       this.lastSeenX = t.x;
       this.lastSeenZ = t.z;
-      this.lastSeenAt = performance.now() / 1000;
+      this.lastSeenAt = simNow();
     }
     this.aiTarget=ctx.target;ctx.target=null;
   }

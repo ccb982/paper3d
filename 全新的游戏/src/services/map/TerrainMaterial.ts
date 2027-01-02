@@ -25,6 +25,7 @@
 //   - 装饰纹理独立叠加（uAlbedo），不参与材质定义
 // ============================================================
 
+import { simNow } from '../SimClock';
 import * as THREE from 'three';
 import { winter,squall } from '../render/BlizzardWeather';
 import {METEOR_GLSL,meteorUniforms} from '../render/MeteorLighting';
@@ -1135,7 +1136,7 @@ export function updateTerrainLighting(sun: {
     m.uniforms.uSunSide.value.copy(sunSide);
     m.uniforms.uSunDay.value = sun.daylight;
     // ★ 动画材质时钟（水波/余烬闪烁；静态材质不读它，仅 uniform 更新零成本）
-    if (m.uniforms.uTime) m.uniforms.uTime.value = performance.now() * 0.001;
+    if (m.uniforms.uTime) m.uniforms.uTime.value = simNow();
   }
 }
 
@@ -1168,7 +1169,7 @@ export function updateWallMaterialsLighting(sun: {
       m.uniforms.uWallEmissive.value = (1 - sun.daylight) * WALL_EMISSIVE;
     }
     // ★ 动画材质时钟（守卫式——Boss4D 墙材质无此 uniform 时跳过）
-    if (m.uniforms.uTime) m.uniforms.uTime.value = performance.now() * 0.001;
+    if (m.uniforms.uTime) m.uniforms.uTime.value = simNow();
   }
 }
 

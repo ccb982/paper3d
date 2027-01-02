@@ -14,6 +14,7 @@
 //   └─ 宿主：ChunkGroundHost 接口（模式层用 EntityManager 适配，本层不碰 entity）
 // ============================================================
 
+import { simNow, simNowMs } from '../../SimClock';
 import * as THREE from 'three';
 import { buildSceneryGeometry, SLAB_VARIANTS, disposeScenerySlabPieces } from './SceneryGeometry';
 import type { PropShadowVolume } from './PropShadows';
@@ -1112,7 +1113,7 @@ function ensureBatchCapacity(b: PlantBatch, need: number): void {
   mesh.name = `plantBatch:${b.key}`;
   // ★ 全局 mesh 恒与视锥相交（环围着玩家）→ 关掉粗剔除，逐实例剔除交给顶点着色器
   mesh.frustumCulled = false;
-  mesh.onBeforeRender = () => { PLANT_TIME.value = performance.now() * 0.001; };
+  mesh.onBeforeRender = () => { PLANT_TIME.value = simNow(); };
   PLANT_BATCH_ROOT.add(mesh);
   b.mesh = mesh;
   b.cap = cap;
@@ -1211,7 +1212,7 @@ function releasePlantSeg(seg: PlantSeg): void {
   }
   for (let i = 0; i < seg.count; i++) {
     const s = seg.start + i;
-    b.gust[s] = 0; b.dir[s] = 0; b.last[s] = 0; b.lastDrop[s] = 0;
+    b.gust[s] = 0; b.dir[s] = 0; b.last[s] = -Infinity; b.lastDrop[s] = -Infinity;
     b.dirty.delete(s);
   }
   const arr = b.mesh.instanceMatrix.array as Float32Array;
@@ -1251,7 +1252,7 @@ export function unregisterPlantGustChunk(cx: number, cz: number): void {
  * @returns **true = 本次真的摇动了**（冷却通过）；false = 未注册 / 该株冷却中。
  *   返回值只给「击草音效」用——WorldMode 靠它判断要不要发声，避免每帧狂响。
  */
-export function plantGustAt(cx: number, cz: number, planIndex: number, now = performance.now()): boolean {
+export function plantGustAt(cx: number, cz: number, planIndex: number, now = simNowMs()): boolean {
   const set = PLANT_CHUNK_SEGS.get(`${cx}|${cz}`);
   if (!set) return false;
   for (const seg of set) {
@@ -1273,7 +1274,7 @@ export function plantGustAt(cx: number, cz: number, planIndex: number, now = per
 
 /** ★ 采收冷却门（E 键 / 子弹共享，2026-09-14）：同株两次掉落至少间隔 cooldownMs。
  *  返回 true = 本次采收成立（调用方掉落入包 + 采集次数 +1）；false = 冷却中/未注册。 */
-export function plantDropTryClaim(cx: number, cz: number, planIndex: number, cooldownMs: number, now = performance.now()): boolean {
+export function plantDropTryClaim(cx: number, cz: number, planIndex: number, cooldownMs: number, now = simNowMs()): boolean {
   const set = PLANT_CHUNK_SEGS.get(`${cx}|${cz}`);
   if (!set) return false;
   for (const seg of set) {
@@ -1693,7 +1694,7 @@ registerPropRenderer('plant', {
       carr[slot * 3 + 1] = 0;
       carr[slot * 3 + 2] = 0;
       // ★ 新段不继承旧占用者的扭曲/采收冷却
-      b.gust[slot] = 0; b.dir[slot] = 0; b.last[slot] = 0; b.lastDrop[slot] = 0;
+      b.gust[slot] = 0; b.dir[slot] = 0; b.last[slot] = -Infinity; b.lastDrop[slot] = -Infinity;
       b.dirty.delete(slot);
     }
     b.mesh.instanceMatrix.needsUpdate = true;

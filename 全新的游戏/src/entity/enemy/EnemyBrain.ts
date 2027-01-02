@@ -1,3 +1,4 @@
+import { simNow, advanceCooldown } from '../../services/SimClock';
 import {engagementRadius,attackFrequencyScale} from '../../systems/swarm/PostureFn';
 // ============================================================
 // EnemyBrain —— 敌人行为器（E5 组合件；纯搬运，行为零变化）
@@ -50,7 +51,7 @@ export class EnemyBrain {
 
   /** 是否眩晕中（祖宗激光；眩晕期间 AI 完全停摆） */
   get isStunned(): boolean {
-    return performance.now() / 1000 < this.stunUntil;
+    return simNow() < this.stunUntil;
   }
 
   /** ★ 每帧：执行层（原子覆盖移动 + 开火门控）→ 保底攻击（顺序与原实现一致） */
@@ -62,7 +63,7 @@ export class EnemyBrain {
   /** ★ 施加眩晕（祖宗激光命中）：免疫期内/已死亡 → 不生效。
    *  眩晕同时打断当前挥击（可读性：被打断即中止）。返回是否实际眩晕。 */
   applyStun(entity: EnemyBase): boolean {
-    const now = performance.now() / 1000;
+    const now = simNow();
     if (entity.hp <= 0 || now < this.stunImmuneUntil) return false;
     this.stunUntil = now + EnemyBrain.STUN_SECONDS;
     this.stunImmuneUntil = now + EnemyBrain.STUN_SECONDS + EnemyBrain.STUN_IMMUNE_AFTER;
@@ -131,7 +132,7 @@ export class EnemyBrain {
    *  命令优先由开火掷体现（禁火段不打）——不再“有指令就彻底不打”。 */
   private fallbackAttack(entity: EnemyBase, dt: number, ctx: BehaviorContext): void {
     if (this.fbKind === 'none') return;
-    this.fbCd -= dt;
+    this.fbCd = advanceCooldown(this.fbCd, dt);
     if (this.fbCd > 0) return;
     if (this.fireHold) return;                                  // ★ 执行层开火掷为假 → 本段不开火
     if (entity.aiStateMachine?.currentState === 'attack') return; // 状态机在打 → 让位（防双开火）
@@ -203,7 +204,7 @@ export class EnemyBrain {
 
   /** ★ 执行层（§5.13）：指令活跃 → 原子掷覆盖移动 + 开火门控（危险地形绕行仍生效） */
   private applyDirectiveAtoms(entity: EnemyBase, dt: number, ctx: BehaviorContext): void {
-    const now = performance.now() / 1000;
+    const now = simNow();
     const dk = entity.directiveKind;
     // 无指令 / 指令过期 → 回落本地自主（旧行为）
     if (dk === 'none' || !(entity.directiveUntil === 0 || now < entity.directiveUntil)) {

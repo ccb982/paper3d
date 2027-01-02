@@ -1,3 +1,4 @@
+import { simNow } from '../../services/SimClock';
 import { EntityBase, type EntityHitPoint } from '../../entity/EntityBase';
 import type { EntityManager } from '../../entity/EntityManager';
 import type { EntityKind } from '../../entity/Entity';
@@ -72,14 +73,15 @@ export class HaimaoEntity extends EntityBase {
 
   override onCollision(other:EntityBase|null,started:boolean,_kind?:EntityKind,contact?:Point) {
     if(!started||!other||other.dead||!(other instanceof CharacterBase||other instanceof AllyBase))return;
-    if(this.time-(this.lastTouch.get(other)??-Infinity)<.25)return;
+    const now=simNow();
+    if(now-(this.lastTouch.get(other)??-Infinity)<.25)return;
     const physics=this.em.physics,rb=other.entity.rigidBody;
     if(!physics||!rb)return;
     const v=physics.getLinearVelocity(rb.handle),p=other.position;
     const point=contact??{x:this.position.x,y:p.y+other.bodyOffsetY,z:this.position.z};
     const hit=characterImpact(other,point,{x:v.x-this.vx,y:v.y,z:v.z-this.vz});
     if(!hit)return;
-    this.lastTouch.set(other,this.time);
+    this.lastTouch.set(other,now);
     this.receiveImpact(hit);
   }
 

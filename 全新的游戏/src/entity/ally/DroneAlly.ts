@@ -7,6 +7,7 @@
 // 复用 AirAlly 的 3D 平滑追踪 + AllyBase 的世界端口/光束。
 // ============================================================
 
+import { advanceCooldown } from '../../services/SimClock';
 import { AirAlly } from './AirAlly';
 import type {EntityBase} from '../EntityBase';
 import {DRONE_BEAM_VISUAL} from '../../config/droneVisual';
@@ -63,7 +64,7 @@ export class DroneAlly extends AirAlly {
     const distPlayer=Math.hypot(p.x-this.playerPos.x,p.z-this.playerPos.z);
     // The fictional companion retains its player's formation position in every state.
     this.moveTo(dt,this.followTarget.x,this.followTarget.y,this.followTarget.z,6);
-    this.attackCd=Math.max(0,this.attackCd-this.attackCooldownElapsed(dt));
+    this.attackCd=advanceCooldown(this.attackCd,this.attackCooldownElapsed(dt));
     this.relockTimer=Math.max(0,this.relockTimer-dt);
     if(distPlayer>RETURN_DIST){this.aiState='return';this.target=null;return;}
     if(this.aiState==='return'){

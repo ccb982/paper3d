@@ -1,3 +1,4 @@
+import { advanceCooldown } from '../../services/SimClock';
 import { attackInterval, projectilePower, type FinalStats } from '../../services/combat/FinalStats';
 import { finalizeDamage } from '../../services/combat/DamagePipeline';
 import { PLAYER_ATTACK_INTERVAL, PLAYER_BULLET_ATK_RATIO, PLAYER_BULLET_MIN_DAMAGE } from '../../modes/world/WorldConfig';
@@ -26,7 +27,7 @@ export class TrialScore {
   step(dt:number){
     if(!this.shots)return;
     this.elapsed+=dt;
-    this.cooldown=Math.max(0,this.cooldown-dt);
+    this.cooldown=advanceCooldown(this.cooldown,dt);
     while(this.window.length&&this.window[0].time<=this.elapsed-3+1e-8){
       this.recent-=this.window.shift()!.amount;
     }

@@ -5,6 +5,7 @@
 // 物理：velocity 模式（速度驱动 + 位置读回，碰撞交给 rapier）
 // 子类：Player（输入驱动）/ Ally / Enemy（AI 驱动）
 
+import { simNow, simNowMs } from '../services/SimClock';
 import * as THREE from "three";
 import { EntityBase, type EntityBaseOptions, type EntityHitPoint } from "./EntityBase";
 import type { EntityManager } from "./EntityManager";
@@ -185,7 +186,7 @@ export abstract class CharacterBase extends EntityBase {
     // wall vaulting, a slab climb ends ON the near edge, not beyond the far side.
     if(this.entity.kind==='player' && this.wallJumpAssistOn && this.canClimbCovers &&
       !this.climbAnyTerrain && !this.cold?.frozen && input?.held.jump &&
-      Math.hypot(dir.x,dir.y)>.1 && performance.now()>=this.climbCdUntil){
+      Math.hypot(dir.x,dir.y)>.1 && simNowMs()>=this.climbCdUntil){
       const target=slabMantleAt(prevX,prevZ,prevY,
         this.controller.isAirborne()?this.airborneStandY:prevY,dir.x,dir.y,
         Math.max(vol.hx,vol.hz),vol.hy*2);
@@ -209,7 +210,7 @@ export abstract class CharacterBase extends EntityBase {
         suspended: !!this.cold?.frozen,
       },
       this.probe,
-      performance.now() / 1000,
+      simNow(),
     );
     if (step.landed) this.onClimbLandedEvent();   // ★ 爬坡完成 → 强制重寻路一次
     const dx = step.dx;
@@ -277,7 +278,7 @@ export abstract class CharacterBase extends EntityBase {
     //   ★ 按键读 `held.jump`（持续态、不被消费；控制器起跳也用它）。
     const isPlayer = this.entity.kind === 'player';
     const climbKey = !!input?.held?.jump;
-    if (!this.cold?.frozen && this.climbCand && performance.now() >= this.climbCdUntil) {
+    if (!this.cold?.frozen && this.climbCand && simNowMs() >= this.climbCdUntil) {
       if (isPlayer) {
         if (climbKey) this.beginClimb(this.climbCand);   // 玩家：按跳跃键才翻
       } else if (!this.controller.isAirborne() && !this.airborne) {
@@ -476,7 +477,7 @@ export abstract class CharacterBase extends EntityBase {
       this.airborneStandY = p.y;
       this.wasAirborne = false;
       this.climbToSlab = false;
-      this.climbCdUntil = performance.now() + CharacterBase.CLIMB_CD_MS;   // 过掩体：翻完冷却
+      this.climbCdUntil = simNowMs() + CharacterBase.CLIMB_CD_MS;   // 过掩体：翻完冷却
     }
   }
 

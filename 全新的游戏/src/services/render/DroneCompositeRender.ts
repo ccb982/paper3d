@@ -16,6 +16,7 @@
 // 画布坐标 → 世界：统一按 canvasW 宽比例缩放，像素保持方形。
 // ============================================================
 
+import { simNowMs } from '../SimClock';
 import * as THREE from 'three';
 import { FxRendererBase } from './FxRendererBase';
 import { FTXQuad } from './FTXQuad';
@@ -522,8 +523,9 @@ export class DroneCompositeRender extends FxRendererBase {
     const now = performance.now();
     // 同帧去重：第二次调用（别的无人机）直接复用上一帧烘焙结果
     if (now - b.lastBakeMs < 8) return;
-    const dt = b.lastTimeMs > 0 ? Math.min(0.1, (now - b.lastTimeMs) / 1000) : 0;
-    b.lastTimeMs = now;
+    const gameNow = simNowMs();
+    const dt = b.lastTimeMs > 0 ? Math.min(0.1, Math.max(0,(gameNow - b.lastTimeMs) / 1000)) : 0;
+    b.lastTimeMs = gameNow;
     b.lastBakeMs = now;
     b.time += dt;
 

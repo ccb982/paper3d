@@ -8,6 +8,7 @@
 // 玩家载具贴地桥接（clampVehicle）仍由 WorldMode 提供（载具是玩法特例）。
 // ============================================================
 
+import { simNow } from '../../services/SimClock';
 import type { CharacterBase } from '../../entity/CharacterBase';
 import type { RasterMap } from '../../services/map/RasterMap';
 import { eventBus } from '../../core/EventBus';
@@ -37,7 +38,7 @@ export class CharacterClamp {
     if (e.airborne) {
       const p = e.position;
       const gy = this.deps.raster.surfaceHeightAtFor(p.x, p.z, p.y);
-      const bob = Math.sin(performance.now() / 1000 * AIR_BOB_RATE + e.airPhase) * AIR_BOB_AMP;
+      const bob = Math.sin(simNow() * AIR_BOB_RATE + e.airPhase) * AIR_BOB_AMP;
       const targetY = gy + Math.max(0.4, e.airAltitude) + bob;
       const dy = targetY - p.y;
       // 上下都用限速逼近（爬升 3m/s / 下降 3m/s）：跨地形时不瞬移、不"贴脸闪现"

@@ -1,3 +1,4 @@
+import { advanceCooldown } from '../../services/SimClock';
 import * as THREE from 'three';
 import {AllyBase} from '../../entity/ally/AllyBase';
 import type {EntityBase} from '../../entity/EntityBase';
@@ -76,7 +77,7 @@ export class Morton extends AllyBase {
     this.spinAngle=(this.spinAngle+dt*MORTON.spin)%(2*Math.PI);
     const host=(this.renderer as FTXQuad|null)?.meshObject;
     if(host)applyMortonSpin(host,this.spinAngle);
-    this.attackCd-=dt;
+    this.attackCd=advanceCooldown(this.attackCd,dt);
     if(this.attackCd<=0){this.attackCd=this.attack(this)?MORTON.attackInterval:.28;}
   }
   override get minimapInfo(){return {kind:'decoration',moving:false,hideOnMap:true};}

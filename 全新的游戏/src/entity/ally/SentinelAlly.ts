@@ -7,6 +7,7 @@
 // （findAgentTarget / agentPosOf / rangedAgentAttack，每帧重查、不缓存 index）。
 // ============================================================
 
+import { advanceCooldown } from '../../services/SimClock';
 import type * as THREE from 'three';
 import { GroundStationaryAlly } from './GroundStationaryAlly';
 import type { EntityBase } from '../EntityBase';
@@ -48,7 +49,7 @@ export class SentinelAlly extends GroundStationaryAlly {
       if (d > SENTINEL_RANGE * 1.25) {
         this.target = null; // 超出射程：重新索敌
       } else {
-        this.attackCd -= this.attackCooldownElapsed(dt);
+        this.attackCd = advanceCooldown(this.attackCd, this.attackCooldownElapsed(dt));
         if (this.attackCd <= 0) {
           const shot=this.worldPort?.rangedAttack(this,t);
           if(shot){this.attackCd=SENTINEL_ATTACK_CD;this.playBeam(shot);}
@@ -72,7 +73,7 @@ export class SentinelAlly extends GroundStationaryAlly {
       if (!ap) {
         this.agentIdx = -1;                       // 代理已死 / 被回收
       } else {
-        this.attackCd -= this.attackCooldownElapsed(dt);
+        this.attackCd = advanceCooldown(this.attackCd, this.attackCooldownElapsed(dt));
         if (this.attackCd <= 0) {
           const shot=this.worldPort?.rangedAgentAttack(this,this.agentIdx);
           if(shot){this.attackCd=SENTINEL_ATTACK_CD;this.playBeam(shot);}
@@ -85,7 +86,7 @@ export class SentinelAlly extends GroundStationaryAlly {
 
     // ---- ③ 实体和代理都没有 → 自动挖矿：随机打附近的铁（原石晶体）/ 水 / 地面 ----
     if (this.agentIdx < 0) {
-      this.mineCd -= dt;
+      this.mineCd = advanceCooldown(this.mineCd, dt);
       if (this.mineCd <= 0) {
         this.mineCd = SENTINEL_MINE_CD;
         this.worldPort?.mineAttack(this);

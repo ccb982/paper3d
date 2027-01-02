@@ -8,6 +8,7 @@
 //   - 流体注入（uFluidTex 分支）
 // 读 FrameState.frameIndex → source.getFramePair → 渲染。
 
+import { simNow } from '../SimClock';
 import * as THREE from 'three';
 import { FxRendererBase } from './FxRendererBase';
 import type { FrameAssetSource } from '../fx/AssetSource';
@@ -235,7 +236,7 @@ export function updateFtxMaterial(material:THREE.ShaderMaterial,source:FrameAsse
   const low=MOBILE_RUNTIME&&lodLevel>0&&!fluidTexture?filteredFtxFrame(pair.base,pair.residual):null;
   u.uFilteredColor.value=low;
   u.uFilteredLevel.value=low?lodLevel:0;
-  u.uTime.value = performance.now() / 1000;
+  u.uTime.value = simNow();
   if (fluidTexture) {
     u.uFluidTex.value = fluidTexture;
     const dyeField = fluidTexture.userData.characterDyeResidual;

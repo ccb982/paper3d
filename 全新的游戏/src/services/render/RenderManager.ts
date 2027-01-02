@@ -14,6 +14,7 @@
 //     （实体不直接依赖 SunCycle/GameLights——只认 RenderManager）
 // ============================================================
 
+import { simNow } from '../SimClock';
 import * as THREE from 'three';
 import { SunCycle, type SunSample, type MoonSample, type SkyGradient } from './SunCycle';
 import { gameLights, LIGHT_TUNING } from './GameLights';
@@ -287,7 +288,7 @@ class RenderManager {
     // ★ Gerstner 几何波集推进（GPU Gems：随机参数 + 随时间淡出/淡入 ⇒ 永不重复）
     sharedWaterMaterial.updateGerstner(this.scaledDt);
     // ★ 离屏细节法线图（GPU Gems：render target；主 pass 只采样一次）
-    if (this.renderer) sharedWaterMaterial.renderDetailRT(this.renderer, performance.now() * 0.001);
+    if (this.renderer) sharedWaterMaterial.renderDetailRT(this.renderer, simNow());
     // ★ 天空穹顶 + 太阳/月亮圆盘：锚定跟随点，按 SunCycle 刷新颜色和位置
     this.skyDome.update(target, this.sunCycle.current, this.sunCycle.moon, this.querySky());
     // ★ 云朵双缓冲纹理（每层独立流体场各喂各的；穹顶"天花板云"用最低层）

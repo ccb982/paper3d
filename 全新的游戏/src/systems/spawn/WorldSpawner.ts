@@ -1,3 +1,4 @@
+import { simNow } from '../../services/SimClock';
 import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 // ============================================================
 // WorldSpawner —— 刷怪 / 波次 / LOD 升降格 / 舰船威胁告警
@@ -440,7 +441,7 @@ export class WorldSpawner implements SwarmTierPort {
       const eDef = this.deps.enemyDefs.get(e);
       if (eDef?.noDemote) continue;
       // ★ 步骤 10：被击 / 小队警觉 / 倾盆而出期间不降格（交火中的不许降频）
-      const now10 = performance.now() / 1000;
+      const now10 = simNow();
       if (e.noDemoteUntil > now10 || this.deps.swarm.holdDemote(e.squadId, now10)) continue;
       if (demoted >= WorldSpawner.DEMOTE_PER_TICK) break;   // ★ 每拍降格限量（摊平寻路尖峰）
       this.demote(e);

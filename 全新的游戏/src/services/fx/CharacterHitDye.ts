@@ -8,6 +8,7 @@
 // 注：FluidEffect 的解算/合成由 vendor 播放器提供，本类只做生命周期与注入。
 // ============================================================
 
+import { simNow } from '../SimClock';
 import type * as THREE from 'three';
 import type { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
 import type { FrameAssetSource } from './AssetSource';
@@ -48,6 +49,9 @@ export class CharacterHitDye {
    *  任何时候挨打都必须有反馈 ⇒ 不占 `MAX_CONCURRENT` 名额，也不会被 3 个敌人挤掉。
    *  总流体数 = MAX_CONCURRENT（敌人）+ 1（玩家）。 */
   bypassQuota = false;
+  /** 0 keeps enemy stains until LOD eviction; the player sets 60 seconds. */
+  idleFadeSeconds = 0;
+  private lastHitAt = 0;
   /** 受击染料时长（秒，默认 2.2） */
   duration = 2.2;
   /** ★ 渐入时长（秒）：染料从"无"过渡到满强度，避免受击瞬间整体颜色突变 */
@@ -159,6 +163,7 @@ export class CharacterHitDye {
     }
     if (!this.effect) return;
 
+    this.lastHitAt = simNow();
     this.timer = this.duration;
     this.age = 0;
     this.fadeFrom = hasEffect || hadCache ? this.mix : 0;
@@ -262,6 +267,17 @@ export class CharacterHitDye {
     } else if (this.effect) {
       this.freeze();
     }
+    if (this.cached && this.idleFadeSeconds > 0) {
+      const age = Math.max(0, simNow() - this.lastHitAt);
+      if (age + 1e-7 >= this.idleFadeSeconds) {
+        this.releaseCache();
+      } else {
+        // Fade only the existing material weight; no new GPU passes or texture copies.
+        const fadeSpan = Math.max(0.001, this.idleFadeSeconds - this.duration);
+        const progress = Math.max(0, Math.min(1, (age - this.duration) / fadeSpan));
+        this.mix = 1 - progress;
+      }
+    }
   }
 
   /** Keep only the already computed RGBA8 blood field, freeing all solver resources. */
@@ -329,6 +345,7 @@ export class CharacterHitDye {
     this.effect = null;
     this.releaseCache();
     this.timer = 0;
+    this.lastHitAt = 0;
     this.animRef = null;
     this.alphaMask = null;
     _activeDyes.delete(this);
