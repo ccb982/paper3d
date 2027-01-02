@@ -56,19 +56,51 @@ export type RelayVisualRepair={node:RelayNode;progress:number;ready:boolean};
  * node-local diffuse response correction compensates for low ambient
  * irradiance; no emissive glow, extra lights, texture reads or render pass. */
 function nodeSurface(roughness:number,metalness:number,exposure:number){
-  const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness,metalness,color:new THREE.Color().setScalar(exposure)});
+  const material=new THREE.MeshPhysicalMaterial({vertexColors:true,roughness,metalness,ior:1.5,color:new THREE.Color().setScalar(exposure)});
   const tuning={value:new THREE.Vector2(.35,1.65)};
   material.userData.nodeLightTuning=tuning;
   material.onBeforeCompile=shader=>{
     shader.uniforms.nodeLightTuning=tuning;
-    shader.fragmentShader='uniform vec2 nodeLightTuning;\n'+shader.fragmentShader
+    shader.vertexShader='attribute vec4 relaySurface; varying vec4 vRelaySurface;\n'+shader.vertexShader
+      .replace('#include <uv_vertex>','#include <uv_vertex>\nvRelaySurface=relaySurface;');
+    const prelude=`
+      uniform vec2 nodeLightTuning;
+      varying vec4 vRelaySurface;
+      // Atlas slice selection is independent from base colour / optical response.
+      // Derivatives use continuous material coordinates, not fract, to avoid
+      // mip seams when a face repeats across tiles.
+      vec4 sampleRelayTile(sampler2D atlas,vec2 uv,vec4 neutral){
+        float index=floor(vRelaySurface.x+.5);
+        vec2 grid=vec2(4.,2.),cell=vec2(mod(index,4.),1.-floor(index/4.));
+        vec2 factor=vec2(248./256.)/grid;
+        vec2 q=(cell+vec2(4./256.)+fract(uv)*vec2(248./256.))/grid;
+        vec2 dx=dFdx(uv)*factor,dy=dFdy(uv)*factor;
+        // Limit the filter footprint to the tile's wrap gutter. Once the
+        // surface becomes subpixel, converge to a neutral material instead
+        // of sampling an unrelated adjacent material.
+        float footprint=max(length(dx*vec2(1024.,512.)),length(dy*vec2(1024.,512.)));
+        float clampGrad=min(1.,8./max(1.,footprint));
+        vec4 texel=textureGrad(atlas,q,dx*clampGrad,dy*clampGrad);
+        return mix(texel,neutral,smoothstep(10.,34.,footprint));
+      }
+    `;
+    const map=THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )','sampleRelayTile( map, vMapUv, vec4(.70,.70,.70,1.) )');
+    const normal=THREE.ShaderChunk.normal_fragment_maps.split('texture2D( normalMap, vNormalMapUv )').join('sampleRelayTile( normalMap, vNormalMapUv, vec4(.5,.5,1.,1.) )')
+      .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * mix(.38,1.0,vRelaySurface.y);');
+    const physical=THREE.ShaderChunk.lights_physical_fragment.replace('material.ior = ior;','material.ior = vRelaySurface.w;');
+    shader.fragmentShader=prelude+shader.fragmentShader
+      .replace('#include <map_fragment>',map)
+      .replace('#include <normal_fragment_maps>',normal)
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor = vRelaySurface.y;')
+      .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor = vRelaySurface.z;')
+      .replace('#include <lights_physical_fragment>',physical)
       .replace('#include <color_fragment>',`#include <color_fragment>
         float nodeLuma=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
         diffuseColor.rgb*=1.0+nodeLightTuning.x*(1.0-smoothstep(.035,.42,nodeLuma));`)
       .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
         reflectedLight.indirectDiffuse*=nodeLightTuning.y;`);
   };
-  material.customProgramCacheKey=()=> 'relay-local-diffuse-v1';
+  material.customProgramCacheKey=()=> 'relay-shared-tiles-physical-v2';
   return material;
 }
 export class RelayBeacons {
@@ -96,9 +128,9 @@ export class RelayBeacons {
   constructor(private scene: THREE.Scene,private em:EntityManager,private fx?:FxRuntime) {
     this.materialsReady=loadRelayMaterialAtlas().then(m=>{
       if(this.disposed)return false;
-      this.detail.map=m.color;this.detail.normalMap=m.normal;this.detail.normalScale.set(1,1);this.detail.roughnessMap=m.surface;this.detail.metalnessMap=m.surface;
+      this.detail.map=m.color;this.detail.normalMap=m.normal;this.detail.normalScale.set(1,1);
       // There is no reflection probe in the world; overly metallic surfaces lose diffuse light.
-      this.detail.roughness=1;this.detail.metalness=.60;this.detail.needsUpdate=true;return true;
+      this.detail.roughness=1;this.detail.metalness=1;this.detail.needsUpdate=true;return true;
     }).catch(error=>{console.warn('[relay] material atlas unavailable',error);return false;});
     if(fx)this.unregister=fx.registerWorldPresentation((dt,_cam,frame)=>this.presentIdle(dt,frame));
   }

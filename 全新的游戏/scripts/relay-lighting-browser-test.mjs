@@ -28,7 +28,7 @@ try{
        const node={id,x:0,y:0,z:0,online};view.update([node],undefined,.2);const g=view.groups.get(id);
        view.presentIdle(.35,new FxFrame(camera,270));g.gem.visible=false;g.edge.visible=false;
        const m=g.body.material,afterColor=m.color.clone(),afterMetal=m.metalness,afterTuning=m.userData.nodeLightTuning.value.clone();g.group.visible=false;const background=read();g.group.visible=true;
-       m.color.setScalar(1);m.metalness=.8;m.userData.nodeLightTuning.value.set(0,1);const before=read();
+       m.color.setScalar(1);m.userData.nodeLightTuning.value.set(0,1);const before=read();
        const pair=document.createElement('figure'),pairCanvas=document.createElement('canvas');pairCanvas.width=198;pairCanvas.height=540;const c=pairCanvas.getContext('2d');c.drawImage(renderer.domElement,0,0);
        m.color.copy(afterColor);m.metalness=afterMetal;m.userData.nodeLightTuning.value.copy(afterTuning);const after=read();c.drawImage(renderer.domElement,0,270);
        let n=0,b=0,a=0,bDark=0,aDark=0;
@@ -50,5 +50,6 @@ try{
  mkdirSync('.tmp',{recursive:true});await page.screenshot({path:'.tmp/relay-lighting-ab.png',fullPage:true});console.log(JSON.stringify(result,null,2));assert.equal(result.shaderErrors,0);assert.deepEqual(errors,[]);
  for(const r of result.records){assert.ok(r.gain>=15&&r.new<160,JSON.stringify(r));assert.ok(r.newDark<=r.oldDark,JSON.stringify(r));}
  for(const style of ['tech','arcane','chinese'])for(const online of [true,false]){const row=result.records.filter(r=>r.style===style&&r.online===online);assert.ok(row[2].new<row[1].new,'night still darker '+style);}
+ for(const r of result.records.filter(r=>r.style==='tech'&&!r.online&&r.hour!==20)){assert.ok(r.new>=48&&r.newDark<=40,'mechanical wreck must remain readable in game daylight '+JSON.stringify(r));}
  console.log('PASS actual day/night lighting, local node brightness, near/far material consistency');
 }finally{await browser?.close();await server.close();}

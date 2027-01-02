@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {RELAY_SIZE_SCALE} from '../config/relayGeometry';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 /** The repaired and damaged models share named structural assemblies. Static
@@ -18,47 +19,84 @@ const DARK=0x223447, LIGHT=0xc3d6da, MID=0x687d87;
 const WORN=0x87969b, CHAR=0x252b2d, STEEL=0x434e55, COPPER=0x9f6743, AMBER=0xe8a236;
 const turn=Math.PI/2;
 
-// 4x4 atlas authored by the texture editor, with a small inset to keep mip
-// samples inside their own material. Geometry UVs stay stable through animation.
-function atlasTile(style:RelayStyle,state:RelayModelState,id:string):number{
-  const broken=state==='damaged';
+// Optical material and texture family are independent. IOR is dielectric;
+// the metalness workflow uses the existing base tint as the conductor F0.
+export type RelaySurfaceProfile={tile:number;roughness:number;metalness:number;ior:number;repeat:number;single?:boolean};
+const surface=(tile:number,roughness:number,metalness:number,ior:number,repeat:number,single=false):RelaySurfaceProfile=>({tile,roughness,metalness,ior,repeat,single});
+export const RELAY_SURFACES={
+  armor:surface(0,.43,.30,1.49,1,true),
+  steel:surface(1,.42,.76,1.50,.85),
+  copper:surface(1,.39,.85,1.50,.65),
+  gold:surface(6,.38,.80,1.50,.65),
+  damaged:surface(7,.78,.16,1.49,1,true),
+  oxidizedSteel:surface(1,.76,.24,1.50,.85),
+  agedCopper:surface(1,.72,.25,1.50,.65),
+  paintedFrame:surface(0,.66,.04,1.50,1,true),
+  stone:surface(2,.94,0,1.48,.80),
+  carvedStone:surface(6,.90,0,1.51,.95),
+  timber:surface(3,.67,.015,1.47,.86),
+  lacquer:surface(3,.47,.015,1.52,.86),
+  glaze:surface(4,.49,0,1.53,.72),
+  crystal:surface(5,.19,.015,1.65,1,true),
+  jade:surface(5,.36,.015,1.66,1,true),
+  indicator:surface(0,.34,.015,1.48,1,true),
+} as const;
+export function relayMaterialFor(style:RelayStyle,state:RelayModelState,id:string):RelaySurfaceProfile{
+  const p=RELAY_SURFACES,broken=state==='damaged';
   if(style==='tech'){
-    if(/status|warning/.test(id))return 14;
-    if(/brace|power-cell|cable-red|wire|spindle|inner/.test(id))return 2;
-    if(/shell|collar|tip|head-cap/.test(id))return broken?3:0;
-    if(/foundation|mast|frame|antenna|vent|power|bolt|debris/.test(id))return broken?3:1;
-    return 1;
+    if(/status|warning/.test(id))return p.indicator;
+    if(broken){
+      // Exposed salvage has paint, oxide and dust rather than a bare mirror
+      // finish. The world has no reflection probe, so keep real dark recesses
+      // local and let the broad coated faces respond to sky irradiance.
+      if(/brace|power-cell|cable-red|wire|spindle|broken-inner/.test(id))return p.agedCopper;
+      if(/shell|collar-plate|tip|debris/.test(id))return p.damaged;
+      if(/foundation-sector|mast-lower|antenna-broken-housing|power-pack$|power-cable-dark/.test(id))return p.paintedFrame;
+      return p.oxidizedSteel;
+    }
+    if(/brace|power-cell|cable-red|wire|spindle|inner/.test(id))return p.copper;
+    if(/shell|collar|tip|head-cap/.test(id))return p.armor;
+    return p.steel;
   }
   if(style==='arcane'){
-    if(/core|shard-orbit|rune/.test(id))return 7;
-    if(/halo|fillet|crown|base-rune/.test(id))return 6;
-    return broken?5:4;
+    if(/core|shard-orbit|rune/.test(id))return p.crystal;
+    if(/halo|fillet|crown|base-rune/.test(id))return p.gold;
+    if(/pillar|stone/.test(id))return broken?p.stone:p.carvedStone;
+    return p.stone;
   }
-  if(/roof|tile|eave/.test(id))return broken?13:8;
-  if(/lantern-rib|lantern-top|lantern-bottom|finial|bell|base-detail/.test(id))return 6;
-  if(/lantern/.test(id))return 11;
-  if(/foundation|collar|foot|debris/.test(id))return broken?5:10;
-  return broken?12:9;
+  if(/lantern-rib|lantern-top|lantern-bottom|finial|bell|base-detail/.test(id))return p.gold;
+  if(/roof|tile|eave|debris-tile/.test(id))return p.glaze;
+  if(/lantern/.test(id))return p.jade;
+  if(/foundation|collar|foot|debris/.test(id))return p.stone;
+  return broken?p.timber:p.lacquer;
 }
-function assignAtlasUv(geo:THREE.BufferGeometry,tile:number){
-  const uv=geo.getAttribute('uv') as THREE.BufferAttribute;
-  const pos=geo.getAttribute('position'),normal=geo.getAttribute('normal');
-  geo.computeBoundingBox();const b=geo.boundingBox!;
-  const span=b.getSize(new THREE.Vector3()),safe=(v:number,min:number,size:number)=>Math.max(0,Math.min(1,(v-min)/Math.max(.001,size)));
-  // Extruded panels provide local world units rather than normalized UVs.
+// UVs are unwrapped material coordinates; the shader samples the selected
+// tile with explicit derivatives. Large stone- and wood-faces repeat at a
+// fixed physical texel density rather than stretching one big image.
+function assignAtlasUv(geo:THREE.BufferGeometry,profile:RelaySurfaceProfile,sourceType:string,id:string){
+  const uv=geo.getAttribute('uv') as THREE.BufferAttribute,pos=geo.attributes.position,normal=geo.attributes.normal;
+  geo.computeBoundingBox();const b=geo.boundingBox!,span=b.getSize(new THREE.Vector3());
+  const safe=(v:number,min:number,size:number)=>Math.max(0,Math.min(1,(v-min)/Math.max(.001,size)));
+  const units=RELAY_SIZE_SCALE/profile.repeat;
+  let hash=0;for(let i=0;i<id.length;i++)hash=Math.imul(hash,31)+id.charCodeAt(i)|0;
+  const offset=(hash>>>0)%71/71;
   let normalized=true;
   for(let i=0;i<uv.count;i++)if(uv.getX(i)<-.0001||uv.getX(i)>1.0001||uv.getY(i)<-.0001||uv.getY(i)>1.0001){normalized=false;break;}
-  const tx=tile%4,ty=Math.floor(tile/4),pad=4/256,extent=1-2*pad;
+  const planar=/Box|Extrude/.test(sourceType)||!normalized;
+  const data=new Float32Array(pos.count*4);
   for(let i=0;i<uv.count;i++){
-    let u=uv.getX(i),v=uv.getY(i);
-    if(!normalized){
+    let u=uv.getX(i),v=uv.getY(i),du=Math.max(span.x,span.z),dv=span.y;
+    if(planar){
       const nx=Math.abs(normal.getX(i)),ny=Math.abs(normal.getY(i)),nz=Math.abs(normal.getZ(i));
-      if(ny>=nx&&ny>=nz){u=safe(pos.getX(i),b.min.x,span.x);v=safe(pos.getZ(i),b.min.z,span.z);}
-      else if(nx>=nz){u=safe(pos.getZ(i),b.min.z,span.z);v=safe(pos.getY(i),b.min.y,span.y);}
-      else{u=safe(pos.getX(i),b.min.x,span.x);v=safe(pos.getY(i),b.min.y,span.y);}
-    }
-    uv.setXY(i,(tx+pad+Math.max(0,Math.min(1,u))*extent)/4,(3-ty+pad+Math.max(0,Math.min(1,v))*extent)/4);
+      if(ny>=nx&&ny>=nz){u=safe(pos.getX(i),b.min.x,span.x);v=safe(pos.getZ(i),b.min.z,span.z);du=span.x;dv=span.z;}
+      else if(nx>=nz){u=safe(pos.getZ(i),b.min.z,span.z);v=safe(pos.getY(i),b.min.y,span.y);du=span.z;dv=span.y;}
+      else{u=safe(pos.getX(i),b.min.x,span.x);v=safe(pos.getY(i),b.min.y,span.y);du=span.x;dv=span.y;}
+    }else if(/Cylinder|Torus/.test(sourceType)){du*=Math.PI;dv=Math.max(dv,.25);}
+    if(profile.single)uv.setXY(i,.002+.996*u,.002+.996*v);
+    else uv.setXY(i,u*Math.max(.12,du*units)+offset,v*Math.max(.12,dv*units)+offset*.37);
+    data.set([profile.tile,profile.roughness,profile.metalness,profile.ior],i*4);
   }
+  geo.setAttribute('relaySurface',new THREE.BufferAttribute(data,4));
 }
 function partsBuilder(style:RelayStyle,state:RelayModelState){
   const parts:RelayModelPart[]=[];
@@ -72,9 +110,10 @@ function partsBuilder(style:RelayStyle,state:RelayModelState){
         geometry.dispose();geometry=new RoundedBoxGeometry(p.width,p.height,p.depth,1,Math.min(.035,small*.14));
       }
     }
+    const sourceType=geometry.type;
     const geo=geometry.index?geometry.toNonIndexed():geometry;
     if(geo!==geometry)geometry.dispose();
-    assignAtlasUv(geo,atlasTile(style,state,id));
+    assignAtlasUv(geo,relayMaterialFor(style,state,id),sourceType,id);
     geo.rotateX(rx).rotateY(ry).rotateZ(rz).translate(x,y,z);
     const tint=new THREE.Color(color),rgb=new Float32Array(geo.attributes.position.count*3);
     const pos=geo.attributes.position,normal=geo.attributes.normal;
@@ -126,68 +165,68 @@ function createTechParts(state:RelayModelState):RelayModelPart[]{
 
   // Cracked octagonal concrete/metal footing. The missing slice exposes the
   // lower frame; broad irregular seams read cleanly from the game camera.
-  add('foundation-core',new THREE.CylinderGeometry(.69,.91,.24,8),CHAR,0,.04);
+  add('foundation-core',new THREE.CylinderGeometry(.69,.91,.24,8),0x59676c,0,.04);
   for(let i=0;i<8;i++){
     const a=i*Math.PI/4+.025,b=(i+1)*Math.PI/4-.025;
     const outer=i===1?.78:i===2?.90:1.12,inner=.36;
     const wedge=panel([[inner*Math.cos(a),inner*Math.sin(a)],[outer*Math.cos(a),outer*Math.sin(a)],[outer*Math.cos(b),outer*Math.sin(b)],[inner*Math.cos(b),inner*Math.sin(b)]],.22);
     const lift=i===1?.025:i===4?.06:0;
-    add('foundation-sector-'+i,wedge,i===1||i===2?STEEL:0x34434a,0,.16+lift,0,-turn,0,i===1?.1:0);
+    add('foundation-sector-'+i,wedge,i===1||i===2?0x879497:0x637680,0,.16+lift,0,-turn,0,i===1?.1:0);
   }
   // Fixed broken collar, opened on one side to reveal machinery.
-  add('collar-inner',new THREE.CylinderGeometry(.51,.68,.17,8),STEEL,0,.36);
+  add('collar-inner',new THREE.CylinderGeometry(.51,.68,.17,8),0x8a999e,0,.36);
   for(let i=0;i<4;i++){
     const a=i*turn;if(i===1)continue;
-    add('collar-plate-'+i,new THREE.BoxGeometry(.33,.13,.54),WORN,.59*Math.cos(a),.41,-.59*Math.sin(a),0,a,i===2?.12:0);
+    add('collar-plate-'+i,new THREE.BoxGeometry(.33,.13,.54),0xaebbb9,.59*Math.cos(a),.41,-.59*Math.sin(a),0,a,i===2?.12:0);
   }
   // Main shaft is actually torn open and short of its former antenna height.
-  add('mast-lower',new THREE.CylinderGeometry(.31,.44,1.05,8),DARK,0,.99);
-  add('mast-exposed',new THREE.CylinderGeometry(.205,.25,.66,8),STEEL,0,1.72);
-  add('core-cap',new THREE.CylinderGeometry(.21,.24,.14,6),CHAR,0,2.10);
-  add('broken-spindle',new THREE.CylinderGeometry(.065,.09,.32,6),MID,0,2.09);
+  add('mast-lower',new THREE.CylinderGeometry(.31,.44,1.05,8),0x768c98,0,.99);
+  add('mast-exposed',new THREE.CylinderGeometry(.205,.25,.66,8),0xa5b0b1,0,1.72);
+  add('core-cap',new THREE.CylinderGeometry(.21,.24,.14,6),0x535e62,0,2.10);
+  add('broken-spindle',new THREE.CylinderGeometry(.065,.09,.32,6),0xb2a287,0,2.09);
   // Three supporting rails; the fourth is ripped free. Ends have different heights.
   for(let i=0;i<4;i++){
     const a=i*turn,x=.32*Math.cos(a),z=-.32*Math.sin(a);
     if(i===1)continue;
     const h=[1.75,0,1.46,1.15][i];
-    add('frame-'+i,new THREE.BoxGeometry(.10,h,.13),STEEL,x,.40+h/2,z,0,a);
-    add('brace-'+i,new THREE.BoxGeometry(.22,.12,.17),COPPER,x,.79,z,0,a);
+    add('frame-'+i,new THREE.BoxGeometry(.10,h,.13),0x9aa9ad,x,.40+h/2,z,0,a);
+    add('brace-'+i,new THREE.BoxGeometry(.22,.12,.17),0xb88a5e,x,.79,z,0,a);
   }
   // Thick torn exterior panels, with asymmetric edges instead of noisy texture.
   const jagged=[[-.17,-.70],[.17,-.70],[.17,.21],[.055,.38],[-.045,.24],[-.17,.43]] as const;
   const torn=[[-.18,-.68],[.13,-.68],[.18,-.46],[.06,-.18],[.16,.28],[-.06,.62],[-.18,.48]] as const;
-  add('shell-0',panel(jagged,.15),WORN,.48,1.10,0,0,turn,.11);
-  add('shell-2',panel(torn,.14),0xa4aca9,-.48,1.08,0,0,-turn,-.13);
-  add('shell-3',panel([[-.17,-.54],[.18,-.54],[.17,.05],[-.01,.27],[-.17,.12]],.13),WORN,0,.96,.49,.15,0,-.11);
+  add('shell-0',panel(jagged,.15),0xc1c7c1,.48,1.10,0,0,turn,.11);
+  add('shell-2',panel(torn,.14),0xbecac9,-.48,1.08,0,0,-turn,-.13);
+  add('shell-3',panel([[-.17,-.54],[.18,-.54],[.17,.05],[-.01,.27],[-.17,.12]],.13),0xb3bcbc,0,.96,.49,.15,0,-.11);
   // Missing face reveals capacitor pack, heat sink, fasteners and service ports.
-  add('power-pack',new THREE.BoxGeometry(.31,.64,.15),CHAR,0,1.22,-.34);
-  add('power-pack-housing',new THREE.BoxGeometry(.26,.38,.18),STEEL,0,1.23,-.43);
-  add('power-cell',new THREE.BoxGeometry(.19,.23,.075),COPPER,0,1.23,-.54);
-  for(let j=0;j<5;j++)add('heat-fin-'+j,new THREE.BoxGeometry(.29,.035,.09),MID,0,.94+j*.09,-.56);
+  add('power-pack',new THREE.BoxGeometry(.31,.64,.15),0x4e646b,0,1.22,-.34);
+  add('power-pack-housing',new THREE.BoxGeometry(.26,.38,.18),0x9ba6a5,0,1.23,-.43);
+  add('power-cell',new THREE.BoxGeometry(.19,.23,.075),0xc09157,0,1.23,-.54);
+  for(let j=0;j<5;j++)add('heat-fin-'+j,new THREE.BoxGeometry(.29,.035,.09),0x99a8ad,0,.94+j*.09,-.56);
   // Cracked antenna detached and slumped beside the core; dark open end and
   // internal copper rods distinguish real structural failure from a recolor.
-  add('antenna-broken-housing',new THREE.CylinderGeometry(.27,.29,.91,8,1,true),DARK,.61,1.72,.07,0,.14,-.43);
-  add('antenna-broken-end',new THREE.CylinderGeometry(.255,.255,.06,8),CHAR,.80,2.14,.07,0,0,-.43);
-  add('antenna-broken-inner',new THREE.CylinderGeometry(.09,.10,1.05,6),COPPER,.59,1.75,.07,0,0,-.43);
-  add('antenna-rail-loose',new THREE.BoxGeometry(.15,.76,.14),WORN,.81,1.57,.21,0,.12,-.5);
-  add('tip-loose',panel([[-.14,-.13],[.14,-.13],[.15,.10],[.02,.16],[-.14,.07]],.13),WORN,.87,2.11,.07,0,0,-.5);
+  add('antenna-broken-housing',new THREE.CylinderGeometry(.27,.29,.91,8,1,true),0x92a6ac,.61,1.72,.07,0,.14,-.43);
+  add('antenna-broken-end',new THREE.CylinderGeometry(.255,.255,.06,8),0x465157,.80,2.14,.07,0,0,-.43);
+  add('antenna-broken-inner',new THREE.CylinderGeometry(.09,.10,1.05,6),0xb88a5e,.59,1.75,.07,0,0,-.43);
+  add('antenna-rail-loose',new THREE.BoxGeometry(.15,.76,.14),0xafbcb9,.81,1.57,.21,0,.12,-.5);
+  add('tip-loose',panel([[-.14,-.13],[.14,-.13],[.15,.10],[.02,.16],[-.14,.07]],.13),0xc2c7be,.87,2.11,.07,0,0,-.5);
   // Hanging cables and copper wire ends. Geometry is baked, never simulated in the idle state.
   const v=(x:number,y:number,z:number)=>new THREE.Vector3(x,y,z);
-  cable('power-cable-red',[v(.05,1.98,-.16),v(.30,1.73,-.47),v(.61,1.43,-.31),v(.60,1.69,.04)],COPPER,.036);
-  cable('power-cable-dark',[v(-.16,1.83,-.19),v(-.31,1.50,-.51),v(-.19,1.01,-.46),v(.05,.93,-.43)],CHAR,.039);
-  cable('loose-wire',[v(.13,1.59,-.22),v(.28,1.16,-.62),v(.24,.72,-.61),v(.39,.59,-.41)],COPPER,.023);
+  cable('power-cable-red',[v(.05,1.98,-.16),v(.30,1.73,-.47),v(.61,1.43,-.31),v(.60,1.69,.04)],0xc07e42,.036);
+  cable('power-cable-dark',[v(-.16,1.83,-.19),v(-.31,1.50,-.51),v(-.19,1.01,-.46),v(.05,.93,-.43)],0x596a6b,.039);
+  cable('loose-wire',[v(.13,1.59,-.22),v(.28,1.16,-.62),v(.24,.72,-.61),v(.39,.59,-.41)],0xc99764,.023);
   // Recognizably matching shards rest on the footprint; all are ready to be
   // associated with intact shell/antenna assemblies during the next animation pass.
-  add('shell-1',panel([[-.18,-.34],[.18,-.34],[.17,.05],[-.045,.24],[-.18,.12]],.11),WORN,.73,.40,-.36,-1.20,.38,.12);
-  add('debris-panel',panel([[-.23,-.18],[.13,-.18],[.21,.02],[.07,.18],[-.19,.12]],.12),STEEL,-.69,.34,.43,-1.42,-.24,.10);
-  add('debris-tip',new THREE.BoxGeometry(.19,.14,.38),MID,.40,.37,.75,.09,.73,.16);
+  add('shell-1',panel([[-.18,-.34],[.18,-.34],[.17,.05],[-.045,.24],[-.18,.12]],.11),0xb5bfb9,.73,.40,-.36,-1.20,.38,.12);
+  add('debris-panel',panel([[-.23,-.18],[.13,-.18],[.21,.02],[.07,.18],[-.19,.12]],.12),0x899c9f,-.69,.34,.43,-1.42,-.24,.10);
+  add('debris-tip',new THREE.BoxGeometry(.19,.14,.38),0x9aaeb1,.40,.37,.75,.09,.73,.16);
   for(let i=0;i<4;i++){
     const a=i*turn+Math.PI/4;
     add('bolt-'+i,new THREE.CylinderGeometry(.061,.067,.065,6),CHAR,.72*Math.cos(a),.42,.72*Math.sin(a));
   }
   // Old warning stripe chipped at both ends; no painted random grain.
-  add('warning-stripe-a',new THREE.BoxGeometry(.075,.25,.023),0xa77c43,-.08,.56,-.59,0,0,-.52);
-  add('warning-stripe-b',new THREE.BoxGeometry(.075,.25,.023),0xa77c43,.08,.56,-.59,0,0,-.52);
+  add('warning-stripe-a',new THREE.BoxGeometry(.075,.25,.023),0xd6ab59,-.08,.56,-.59,0,0,-.52);
+  add('warning-stripe-b',new THREE.BoxGeometry(.075,.25,.023),0xd6ab59,.08,.56,-.59,0,0,-.52);
   return parts;
 }
 
@@ -234,11 +273,42 @@ function createArcaneParts(state:RelayModelState):RelayModelPart[]{
   return parts;
 }
 
+// The ceramic shell is a true swept hip roof. An overlap step on each
+// tile course and curved roll profile make roof tiles read as pottery, not
+// floating tubes or a second printed grid. All strips in a course merge.
+function chineseRoofPatch(u0:number,u1:number,t0:number,t1:number,roll:boolean,thickness:number,broken:boolean,nu=6,nt=3):THREE.BufferGeometry{
+  const positions:number[]=[],uvs:number[]=[],indices:number[]=[];
+  const n=(nu+1)*(nt+1);
+  const point=(u:number,t:number,q:number,along:number,bottom:boolean)=>{
+    const r=1.04-.84*t;
+    const corner=.15*Math.pow(Math.abs(u),4)*Math.pow(1-t,2);
+    const baseY=2.14+.67*Math.pow(t,1.48)+corner;
+    // Tile bodies sit over the roof deck. The eave edge is slightly raised
+    // and the upper course overlaps the lower one along the water flow.
+    const relief=roll?(.025+.057*Math.pow(Math.sin(Math.PI*q),1.35)+.026*(1-along)):0;
+    let y=baseY+relief-(bottom?thickness:0);
+    if(broken)y-=.65;
+    return [u*r,y,r];
+  };
+  for(let layer=0;layer<2;layer++)for(let j=0;j<=nt;j++)for(let i=0;i<=nu;i++){
+    const q=i/nu,v=j/nt,u=THREE.MathUtils.lerp(u0,u1,q),t=THREE.MathUtils.lerp(t0,t1,v);
+    positions.push(...point(u,t,q,v,layer===1));uvs.push(q,v);
+  }
+  for(let j=0;j<nt;j++)for(let i=0;i<nu;i++){
+    const a=j*(nu+1)+i,b=a+1,c=a+nu+1,d=c+1;
+    indices.push(a,b,c,b,d,c,a+n,c+n,b+n,b+n,c+n,d+n);
+  }
+  const edge=(a:number,b:number)=>indices.push(a,a+n,b,b,a+n,b+n);
+  for(let i=0;i<nu;i++){edge(i,i+1);edge(nt*(nu+1)+i+1,nt*(nu+1)+i);}
+  for(let j=0;j<nt;j++){edge((j+1)*(nu+1),j*(nu+1));edge(j*(nu+1)+nu,(j+1)*(nu+1)+nu);}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));g.setIndex(indices);g.computeVertexNormals();return g;
+}
+
 // Chinese signal shrine: grey-brick base, cinnabar joinery, jade
 // lantern and four swept glazed eaves. Damaged roof has missing faces.
 function createChineseParts(state:RelayModelState):RelayModelPart[]{
   const {parts,add,panel,cable}=partsBuilder('chinese',state),broken=state==='damaged';
-  const stone=0x626663,light=0xb8b7a6,wood=0x843b2e,woodLight=0xb6694b,glaze=0x345352,gold=0xd2b16b,jade=0x9edbb3;
+  const stone=0x96938a,light=0xb9b5a7,wood=0x843b2e,woodLight=0xb6694b,glaze=0x526c64,gold=0xd2b16b,jade=0x9edbb3;
   add('foundation',new THREE.BoxGeometry(1.94,.32,1.94),stone,0,.04);
   add('collar',new THREE.BoxGeometry(1.66,.22,1.66),light,0,.38);
   add('mast',new THREE.BoxGeometry(.64,broken?.62:.39,.64),wood,0,.49+(broken?.62:.39)/2);
@@ -266,18 +336,25 @@ function createChineseParts(state:RelayModelState):RelayModelPart[]{
   for(let i=0;i<4;i++){
     const a=i*turn,damaged=broken&&i!==2;
     if(broken&&i===1)continue;
-    const y=broken?(i===2?1.94:1.63):2.47;
-    const r=broken?(damaged?.66:.54):.56;
-    const pitch=broken?(damaged?-1.23:-1.0):-1.0;
-    const coords=damaged?[[-.92,-.48],[.88,-.48],[.39,.08],[-.06,.30],[-.46,.09]] as const:[[-1.02,-.50],[1.02,-.50],[.22,.54],[-.22,.54]] as const;
-    add('roof-'+i,panel(coords,.125),glaze,r*Math.sin(a),y,r*Math.cos(a),pitch,a,broken&&damaged?.22:0);
+    // Broken faces have missing upper courses and a few gaps in the tiles.
+    const courses=damaged?3:5,limit=courses/5;
+    const transform=(g:THREE.BufferGeometry)=>{if(broken&&damaged)g.rotateZ(i===0?.065:-.065).translate(0,-.10,.06);return g;};
+    add('roof-'+i,transform(chineseRoofPatch(-1,1,0,limit,false,.10,broken,12,8)),0x394c48,0,0,0,0,a);
+    for(let row=0;row<courses;row++){
+      const tiles:THREE.BufferGeometry[]=[];
+      const t0=row/5,t1=Math.min(limit,(row+1)/5+.035);
+      for(let col=0;col<9;col++){
+        if(damaged&&((row===2&&(col===0||col===7))||(row===1&&col===4)))continue;
+        const left=-1+2*col/9,right=-1+2*(col+1)/9;
+        tiles.push(chineseRoofPatch(left+.006,right-.006,t0,t1,true,.036,broken,6,3));
+      }
+      const merged=mergeGeometries(tiles)!;for(const g of tiles)g.dispose();
+      add('tile-'+i+'-'+row,transform(merged),row%2?0x627d70:0x59766b,0,0,0,0,a);
+    }
     if(!broken){
       const v=(x:number,h:number,z:number)=>new THREE.Vector3(x*Math.cos(a)+z*Math.sin(a),h,-x*Math.sin(a)+z*Math.cos(a));
-      for(let j=-3;j<=3;j++){
-        const k=j/3;
-        cable('tile-'+i+'-'+j,[v(k*.95,2.27,1.00),v(k*.66,2.40,.77),v(k*.30,2.66,.38),v(k*.19,2.81,.17)],0x526d65,.038);
-      }
-      cable('eave-'+i,[v(-1.05,2.35,1.04),v(-.78,2.19,1.02),v(0,2.14,1.07),v(.78,2.19,1.02),v(1.05,2.35,1.04)],glaze,.07);
+      // A hip ridge covers the seam between the adjoining swept slopes.
+      cable('eave-'+i,[v(1.04,2.33,1.04),v(.80,2.41,.80),v(.52,2.58,.52),v(.20,2.83,.20)],0x667d70,.039);
       const bell=v(.82,2.05,.82);
       add('bell-'+i,new THREE.CylinderGeometry(.045,.085,.13,6),gold,bell.x,bell.y,bell.z);
     }

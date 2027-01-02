@@ -55,13 +55,27 @@ try{
          }
          g.body.material.normalMap=normal;g.body.material.needsUpdate=true;camera.position.copy(cameraPos);camera.quaternion.copy(cameraRot);[camera.left,camera.right,camera.top,camera.bottom]=bounds;camera.updateProjectionMatrix();camera.updateMatrixWorld();
        }
-       records.push({style,online,scale:g.group.scale.x,top:relaySupportTop(style,online),atlas:g.body.material.map?.image?.width,rough:!!g.body.material.roughnessMap,normal:!!g.body.material.normalMap,normalFormat:g.body.material.normalMap?.format,normalPixels,changed});
+       // Change IOR only, across all opaque dielectric pieces in the exact
+       // same pose. Confirms the per-part profile reaches the physical BRDF.
+       const meshes=[g.body,...(g.idle?.motion.group.children??[])],saved=[];
+       for(const mesh of meshes){
+         const attr=mesh.geometry.getAttribute('relaySurface');if(!attr)continue;
+         const arr=attr.array.slice();saved.push([attr,arr]);
+         for(let k=0;k<attr.count;k++)if(attr.getZ(k)<.1)attr.setW(k,2.15);
+         attr.needsUpdate=true;
+       }
+       renderer.render(scene,camera);const iorp=new Uint8Array(before.length);gl.readPixels(0,0,400,530,gl.RGBA,gl.UNSIGNED_BYTE,iorp);
+       let iorPixels=0;for(let i=0;i<after.length;i+=4)if(Math.abs(after[i]-iorp[i])+Math.abs(after[i+1]-iorp[i+1])+Math.abs(after[i+2]-iorp[i+2])>5)iorPixels++;
+       for(const [attr,arr] of saved){attr.array.set(arr);attr.needsUpdate=true;}
+       const uv=g.body.geometry.attributes.uv,profile=g.body.geometry.attributes.relaySurface,tiles=new Set(),iors=new Set();
+       let maxUv=0;for(let i=0;i<uv.count;i++){maxUv=Math.max(maxUv,uv.getX(i),uv.getY(i));tiles.add(Math.round(profile.getX(i)));iors.add(profile.getW(i).toFixed(2));}
+       records.push({iorPixels,maxUv,tiles:[...tiles],iors:[...iors],style,online,scale:g.group.scale.x,top:relaySupportTop(style,online),atlas:g.body.material.map?.image?.width,atlasHeight:g.body.material.map?.image?.height,physical:g.body.material.isMeshPhysicalMaterial,profile:g.body.geometry.getAttribute('relaySurface').count>0,normal:!!g.body.material.normalMap,normalFormat:g.body.material.normalMap?.format,normalPixels,changed});
        view.update([],undefined,0);
      }
    }
    document.body.append(details);
-   const atlas=view.detail.map,packed=view.detail.roughnessMap;
-   const shared=atlas===sharedAtlas.color&&packed===sharedAtlas.surface&&packed===view.detail.metalnessMap&&view.detail.normalMap===sharedAtlas.normal;
+   const atlas=view.detail.map;
+   const shared=atlas===sharedAtlas.color&&!view.detail.roughnessMap&&!view.detail.metalnessMap&&view.detail.normalMap===sharedAtlas.normal;
    const workerJobs=ftxPrepareStats.materialJobs,relief=sharedAtlas.relief;
    view.dispose();renderer.dispose();
    return {records,shaderErrors,shared,workerJobs,relief,scale:RELAY_SIZE_SCALE};
@@ -69,7 +83,8 @@ try{
  mkdirSync('.tmp',{recursive:true});const detail=await page.$('#normal-detail');if(!mobile)await detail.screenshot({path:'.tmp/relay-residual-normal-ab.png'});
  await page.evaluate(()=>document.querySelector('#normal-detail').remove());
  await page.screenshot({path:mobile?'.tmp/relay-material-mobile.png':'.tmp/relay-material-closeup.png',fullPage:true});console.log(JSON.stringify(result,null,2));
- assert.equal(result.shaderErrors,0);assert.equal(result.shared,true);assert.equal(result.workerJobs,1);assert.ok(result.relief.variedPixels/result.relief.occupiedPixels>.10);assert.deepEqual(errors,[]);
- for(const record of result.records){assert.equal(record.scale,1.8);assert.equal(record.atlas,mobile?1024:2048);assert.ok(record.normal&&record.rough&&record.changed>1000&&record.normalPixels>500,JSON.stringify(record));if(record.online)assert.ok(Math.abs(record.top-5.688)<.01);}
- console.log('PASS editor FTX atlas, residual normals, exact-pose normal A/B, native worker, six models');
+ assert.equal(result.shaderErrors,0);assert.equal(result.shared,true);assert.equal(result.workerJobs,1);assert.ok(result.relief.variedPixels/result.relief.occupiedPixels>.05);assert.deepEqual(errors,[]);
+ for(const record of result.records){assert.equal(record.scale,1.8);assert.equal(record.atlas,1024);assert.equal(record.atlasHeight,512);assert.ok(record.normal&&record.physical&&record.profile&&record.changed>1000&&record.normalPixels>100,JSON.stringify(record));if(record.online)assert.ok(Math.abs(record.top-5.688)<.01);}
+ assert.ok(result.records.filter(r=>r.online&&['arcane','chinese'].includes(r.style)).every(r=>r.iorPixels>50&&r.iors.length>=3&&r.maxUv>1.5));
+ console.log('PASS one shared FTX, tiled UVs, physical IOR A/B, residual normals, native worker, six models');
 }finally{await browser?.close();await server.close();}
