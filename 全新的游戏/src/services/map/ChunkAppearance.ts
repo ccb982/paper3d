@@ -47,7 +47,7 @@ import { tileById, type TileDef } from './Tiles';
 import { resolveTileLook } from './TileMaterials';
 import {
   AO_RADIUS, AO_STRENGTH, AO_MIN, APPEARANCE_RES,
-  computeChunkMapsRGBA,
+  computeChunkMapsRGBA, BAKE_TOP_DIRECT,
   type BakeQuery,
 } from './bakeCompute';
 import type { GroupPalette } from './TileGroups';
@@ -397,6 +397,28 @@ export function assembleChunkMaps(albedoBuf: Uint8ClampedArray, lightBuf: Uint8C
   matLow.wrapS = matLow.wrapT = THREE.ClampToEdgeWrapping;
 
   return { albedo, lightmap, matLow };
+}
+
+/** Read the existing baked lightmap once per decoration build, only if a
+ * plant needs it. No retained CPU duplicate and no GPU texture fetch per plant.
+ * UV/texel-centre convention matches TerrainMaterial. R is normalized against
+ * the bake's fully lit flat surface; G is ambient occlusion. */
+export function chunkLightSampler(maps?:ChunkMaps):(x:number,z:number)=>readonly[number,number] {
+  let pixels:Uint8ClampedArray|undefined;
+  const image=maps?.lightmap.image as HTMLCanvasElement|undefined;
+  return (x,z)=>{
+    if(!image||!image.width||!image.height)return [1,1];
+    pixels??=image.getContext('2d')!.getImageData(0,0,image.width,image.height).data;
+    const w=image.width,h=image.height;
+    const fx=Math.max(0,Math.min(w-1,x/CHUNK_SIZE*w-.5)),fz=Math.max(0,Math.min(h-1,z/CHUNK_SIZE*h-.5));
+    const ix=Math.floor(fx),iz=Math.floor(fz),jx=Math.min(w-1,ix+1),jz=Math.min(h-1,iz+1);
+    const u=fx-ix,v=fz-iz;
+    const sample=(c:number)=>{
+      const a=pixels![(iz*w+ix)*4+c],b=pixels![(iz*w+jx)*4+c],d=pixels![(jz*w+ix)*4+c],e=pixels![(jz*w+jx)*4+c];
+      return ((a+(b-a)*u)*(1-v)+(d+(e-d)*u)*v)/255;
+    };
+    return [Math.min(1,sample(0)/BAKE_TOP_DIRECT),sample(1)];
+  };
 }
 
 /**

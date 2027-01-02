@@ -27,6 +27,7 @@ import { updateTerrainLighting, updateWallMaterialsLighting as updateWallLightin
 import { sharedWaterMaterial } from '../map/WaterMaterial';
 import { WaterDepthCompositor } from './WaterDepthCompositor';
 import { updateApronLighting } from '../map/decor/PlatformApron';
+import {updatePlantReliefLight} from './PlantRelief';
 
 import { FxRuntime } from '../../fx';
 import type { MoonRenderBackend, MoonSource, MoonView } from '../../fx';
@@ -300,6 +301,7 @@ class RenderManager {
     if (s0) this.skyDome.setCloudTextures(s0.getPrevTexture(), s0.getCurrentTexture(), s0.getBlend());
     // ★ 地形烘焙光照的昼夜调制（双纹理方案：地形不吃实时灯，只吃这两个 uniform）
     updateTerrainLighting(light);
+    updatePlantReliefLight(light,this.sunCycle.moon);
     // ★ 断崖侧壁同步昼夜色调
     updateWallLighting(light);
     // ★ 墙裙同步昼夜色调（自定义 ShaderMaterial，与地形同源）

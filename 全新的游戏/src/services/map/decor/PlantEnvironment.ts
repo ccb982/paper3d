@@ -8,7 +8,7 @@ import type {DecorPropInstance} from '../ChunkManager';
 import {CHUNK_SIZE} from '../ChunkGenerator';
 import {chunkKeyOf,type RasterMap} from '../RasterMap';
 import {isCollectibleKey} from './CollectibleProps';
-import {setPlantCondition} from './MapEntityDecorBase';
+import {setPlantCondition,startPlantFracture,tickPlantFractures,resetPlantFractures} from './MapEntityDecorBase';
 import {blastDistance,FREEZE_PLANT,SCORCH_REACH,type PlantBlast} from './PlantDamage';
 
 type Plant=DecorPropInstance;
@@ -85,7 +85,10 @@ export class PlantEnvironment{
     this.visit(origin.x,origin.z,origin.radius*(meteor?SCORCH_REACH:1),p=>{
       if(p.burn===1)return;
       if(blastDistance(p,origin)<=1){
-        if(elapsed<.25)this.effects.burst(p,origin,p.h,(p.frost??0)>=FREEZE_PLANT);
+        if(elapsed<.25){
+          startPlantFracture(p.cx,p.cz,p.index,origin,1.65);
+          this.effects.burst(p,origin,p.h,(p.frost??0)>=FREEZE_PLANT);
+        }
         damage.shatter(p);
       }
       this.sample(p,meteor);
@@ -97,7 +100,7 @@ export class PlantEnvironment{
     this.fx=fx;this.vis=vis;this.fires=fires;this.walls=walls;
     const damage=this.raster.plantDamage;
     const reset=this.observedReset!==damage.resetRevision;
-    if(reset){this.observedReset=damage.resetRevision;this.effects.dispose();this.dirty=true;}
+    if(reset){this.observedReset=damage.resetRevision;this.effects.dispose();resetPlantFractures();this.dirty=true;}
     const active=damage.hasFlames;
     damage.advance(dt,source=>{
       // Query only the existing chunk registry near this one source; no
@@ -113,6 +116,7 @@ export class PlantEnvironment{
     // after advancing the clock so new ignition timing matches a normal tick.
     if(reset)for(const list of this.registry.values())for(const p of list)if(isCollectibleKey(p.key))this.sample(p,damage.hasDamage);
     this.effects.step(dt,vis);
+    tickPlantFractures();
     // Flames and spell strips do not move after landing. Rescan intact plants
     // only when the logical heat footprint changes. Plant-to-plant spread is
     // event-driven above and uses the original burn state.
@@ -147,6 +151,7 @@ export class PlantEnvironment{
   }
   dispose(){
     this.effects.dispose();
+    resetPlantFractures();
     this.fx=null;this.vis=null;this.fires=undefined;this.walls=undefined;
   }
 }

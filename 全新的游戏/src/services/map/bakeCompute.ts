@@ -95,6 +95,7 @@ const SHADOW_FLOOR = 0.12;
 const SHADOW_ZONE_AO_RELIEF = 0.65;
 /** N·L wrap（0=朗伯硬边；轻微软化明暗交界——现只用于顶面常数推导） */
 const NL_WRAP = 0.15;
+export const BAKE_TOP_DIRECT = (BAKE_SUN.tan / Math.hypot(1,BAKE_SUN.tan)+NL_WRAP)/(1+NL_WRAP);
 /** 光照图双边模糊（不过高度断崖——影子不得爬上台顶，踩过的坑） */
 const LIGHT_BLUR_R = 1;
 const LIGHT_BLUR_PASSES = 1;
@@ -293,8 +294,7 @@ function computeLightRGBA(
 
   // 顶面直射常数：顶面全平（块状地图），N·L 恒定——不用逐像素法线，
   // 消除断崖边缘 ±1m 的法线光晕伪影
-  const ly = BAKE_SUN.tan / Math.hypot(1, BAKE_SUN.tan);
-  const TOP_DIRECT = (ly + NL_WRAP) / (1 + NL_WRAP);
+  const TOP_DIRECT = BAKE_TOP_DIRECT;
 
   // ---- Pass B1：原始场（视觉面高度/直射/AO；侧壁带单独着色由 ChunkWalls 承担）----
   const surf = new Float32Array(S * S); // 视觉面高度（模糊权重按它断崖衰减）

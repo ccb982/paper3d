@@ -50,7 +50,7 @@ try{
  await page.waitForFunction(()=>window.__ppMode().worldUIManager.isRelayHelpOpen);
  await page.waitForFunction(()=>!document.pointerLockElement);
  const guide=await page.$eval(help,e=>e.innerText);
- for(const item of ['为什么要修节点','永久增产','据点支援','科技解锁','+1 / +2 / +3','5 / 15 / 30','攻击 55%','生命 25%','40 秒','24 秒','20m','节点 10m'])assert.ok(guide.includes(item),item);
+ for(const item of ['为什么要修节点','永久增产','据点支援','科技解锁','+1 / +2 / +3','0 / 5 / 10 / 15 / 30','攻击 55%','生命 25%','40 秒','24 秒','20m','节点 10m'])assert.ok(guide.includes(item),item);
  assert.equal(await page.$eval(btn,e=>e.getAttribute('aria-expanded')),'true');
  if(!process.env.RELAY_FAST_TEST)await page.screenshot({path:'.dbg/relay-support-guide-desktop.png'});
  await page.keyboard.press('KeyH');await page.waitForFunction(()=>document.querySelector('.combat-relay-help').hidden);

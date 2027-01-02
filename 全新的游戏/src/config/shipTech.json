@@ -1,6 +1,6 @@
 {
   "quotaPerDay": 2,
-  "relayThresholdsByTier": [0, 5, 15, 30, 30],
+  "relayThresholdsByTier": [0, 5, 10, 15, 30],
   "relaySupportRadius": 10,
   "allySupportBase": {"radius": 35, "bonus": 0.1, "coreFraction": 0.7, "health": 0.1, "defense": 0.1, "tempo": 0.1, "recovery": 0.1, "critical": 0.1, "avoidance": 0.1},
   "allySupportPerRelay": {"bonus": 0.005, "health": 0.005, "defense": 0.005, "tempo": 0.005, "recovery": 0.005, "critical": 0.005, "avoidance": 0.005},

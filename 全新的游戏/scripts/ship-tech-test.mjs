@@ -393,7 +393,7 @@ for(const n of SHIP_TECH){
 for(const node of SHIP_TECH){
  const f=fixture(),i=f.tech.inspect(node);
  fund(f);if(node.requires)f.s.ship.techTree.push(node.requires);
- const required=[0,5,15,30,30][i.tier-1];
+ const required=[0,5,10,15,30][i.tier-1];
  assert.equal(i.requiredRelays,required,node.id);
  if(required){
   for(let j=0;j<required-1;j++)connectRelay(f.s,'0,'+j,()=>true);
@@ -442,12 +442,12 @@ assert.equal(route.length,5);
 for(let level=0;level<=5;level++){
  if(level){
    for(const c of route[level-1].cost)research.items.addItem('ship',c.itemId,500);
-   for(let j=research.s.production.relays.length;j<[0,5,15,30,30][level-1];j++)connectRelay(research.s,'0,'+j,()=>true);
+   for(let j=research.s.production.relays.length;j<[0,5,10,15,30][level-1];j++)connectRelay(research.s,'0,'+j,()=>true);
    assert.equal(research.tech.install(route[level-1].id).ok,true);
  }
  for(let grade=0;grade<=5;grade++)for(const recipe of expected[grade]){
    assert.equal(research.craft.inspect(recipe).researchLevel,grade,recipe);
-   assert.equal(research.craft.inspect(recipe).locked,grade>level,recipe);
+   assert.equal(research.craft.inspect(recipe).locked,grade>level || (recipe==='monster_cat' && research.s.production.relays.length<15),recipe);
    assert.equal(research.craft.printPermit(recipe).locked,false,recipe);
    assert.equal(research.craft.printPermit(recipe).prohibited,grade>=4,recipe);
  }

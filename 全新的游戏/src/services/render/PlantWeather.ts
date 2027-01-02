@@ -6,7 +6,7 @@ export const PLANT_STRESS_VERTEX=/* glsl */`
   varying vec4 vStress;
   uniform vec4 uBlast;
   uniform float uBlastAge;
-  vec3 stormBend(vec3 base,float size,float v,float nearWeight,inout vec2 sway){
+  vec3 stormBend(vec3 base,float size,float v,float nearWeight,float crown,float flex,inout vec2 sway){
     vec2 root=base.xz;
     float exposed=step(.002,aCondition.x);
     float ice=max(0.,(aCondition.x*255.-1.)/254.);
@@ -16,13 +16,12 @@ export const PLANT_STRESS_VERTEX=/* glsl */`
     float t=uSquall.x;
     float load=uSquall.z*exposed;
     float stiffness=smoothstep(.28,.8,ice);
-    float top=smoothstep(.1,1.,v);
+    float top=smoothstep(.1,1.,v)*crown;
     sway*=(1.-stiffness)*(1.-burn*.84);
     vec3 bend=vec3(sway.x,0.,sway.y);
     if((load>0.||ice>0.)&&nearWeight>0.){
       float wave=dot(root,vec2(.37,.16))-t*5.;
       float flutter=sin(wave)*.12+.05*sin(2.8*wave+seed*6.);
-      float flex=mix(.56,.25,smoothstep(1.1,4.,size));
       float drag=flex*mix(load*(.83+flutter),.68*ice,stiffness);
       bend.xz+=vec2(.925,.38)*drag*size*top*nearWeight;
       bend.y-=size*top*(.57*drag*drag+.08*ice)*nearWeight;
@@ -34,14 +33,14 @@ export const PLANT_STRESS_VERTEX=/* glsl */`
       float behind=.18+2.22*(1.-exp(-1.82*uBlastAge))-r;
       float impulse=smoothstep(-.16,.05,behind)*(1.-smoothstep(.08,.71,behind));
       float rebound=smoothstep(.28,.64,behind)*(1.-smoothstep(.64,1.08,behind));
-      float force=(impulse-.26*rebound)*(1.-smoothstep(.18,1.65,uBlastAge));
+      float force=(impulse-.26*rebound)*(1.-smoothstep(.18,1.65,uBlastAge))*min(1.,flex/.48);
       force*=(1.-smoothstep(.48,1.36,abs(delta.y)))*top*nearWeight*(1.-stiffness);
       bend.xz+=delta.xz/max(.01,r)*(.73*size*force);
       bend.y-=.4*size*force*force;
     }
     if(burn>0.){
       float collapse=smoothstep(.25,.98,burn);
-      bend.xz+=vec2(cos(seed*6.28),sin(seed*6.28))*(.49*collapse*size*top);
+      bend.xz+=vec2(cos(seed*6.28),sin(seed*6.28))*(.49*collapse*size*smoothstep(.1,1.,v));
       bend.y-=.52*collapse*size*v;
     }
     return bend;
@@ -51,7 +50,7 @@ export const PLANT_STRESS_VERTEX=/* glsl */`
 export const PLANT_STRESS_FRAGMENT=/* glsl */`
   varying vec4 vStress;
   uniform vec4 uSquall;
-  vec3 weatherPlant(vec3 rgb,vec2 st,vec3 winter){
+  vec3 weatherPlant(vec3 rgb,vec2 st,vec3 winter,float irradiance){
     float ice=vStress.x,burn=vStress.y;
     float light=dot(rgb,vec3(.24,.64,.12));
     if(burn>0.){
@@ -68,10 +67,10 @@ export const PLANT_STRESS_FRAGMENT=/* glsl */`
       float vein=sin(st.x*61.+st.y*33.+vStress.w*20.)*.04;
       float cap=smoothstep(.35,.86,light*.82+st.y*.72+vein);
       vec3 rim=mix(vec3(.10,.32,.48),vec3(.70,.93,1.),clamp(light*1.4+vein,0.,1.));
-      rgb=mix(rgb,rim,ice*.93);
-      rgb=mix(rgb,vec3(.81,.94,1.)*(.71+.34*light),winter.y*(.12+.84*cap));
+      rgb=mix(rgb,rim*irradiance,ice*.93);
+      rgb=mix(rgb,vec3(.81,.94,1.)*(.71+.34*light)*irradiance,winter.y*(.12+.84*cap));
       float glint=1.-smoothstep(.0,.055,abs(fract(.72*st.x+st.y+vStress.w-uSquall.x*.11)-.5));
-      rgb+=vec3(.14,.20,.22)*ice*glint*smoothstep(.38,.68,light);
+      rgb+=vec3(.14,.20,.22)*ice*glint*irradiance*smoothstep(.38,.68,light);
     }
     return rgb;
   }

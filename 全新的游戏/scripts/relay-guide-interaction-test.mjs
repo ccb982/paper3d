@@ -20,7 +20,7 @@ try{
  await desktop.waitForFunction(()=>!!window.hud);
  await desktop.hover(btn);await desktop.waitForFunction(()=>window.hud.helpOpen);
  assert.equal(await desktop.$eval('.combat-relay-support',e=>getComputedStyle(e).zIndex),'100');
- assert.ok(await desktop.$eval(help,e=>e.textContent.includes('制造更多装备')&&e.textContent.includes('攻击 55%')&&e.textContent.includes('5 / 15 / 30')));
+ assert.ok(await desktop.$eval(help,e=>e.textContent.includes('制造更多装备')&&e.textContent.includes('攻击 55%')&&e.textContent.includes('0 / 5 / 10 / 15 / 30')));
  await desktop.mouse.move(700,250);await desktop.waitForFunction(()=>window.hud.helpOpen);
  await desktop.mouse.move(1100,700);await desktop.waitForFunction(()=>!window.hud.helpOpen);
  await desktop.keyboard.press('KeyH');await desktop.waitForFunction(()=>window.hud.helpOpen);

@@ -21,6 +21,9 @@ import type { PropShadowVolume } from './PropShadows';
 export type { PropShadowVolume } from './PropShadows';
 import {plantShock} from '../../render/MeteorLighting';
 import {PLANT_STRESS_FRAGMENT,PLANT_STRESS_VERTEX} from '../../render/PlantWeather';
+import {PLANT_RELIEF_GLSL,plantReliefLight,softenPlantAlbedo} from '../../render/PlantRelief';
+import {plantMotionProfile} from '../../render/PlantMotion';
+import {PlantFracturePool,PLANT_FRACTURE_MASK_GLSL} from '../../render/PlantFracture';
 import {poisonAtmosphere,poisonFogRange,poisonFogColor} from '../../render/PoisonAtmosphere';
 import { frostSurface, winter, winterRange, winterSky, squall } from '../../render/BlizzardWeather';
 import { crystalSolid, fractureColumn, crystalSurfaceGeometry, crystalTexture, disposeCrystalTexture, type CrystalColumn, type CrystalSolid } from './CrystalFracture';
@@ -491,6 +494,7 @@ export interface PropRenderContext {
   planIdx?: number[];
   /** ★ 该计划序号的已掉块数（晶体真实掉块用；缺省 0 = 完整） */
   removedOf?: (planIndex: number, variant?:number) => number;
+  plantLight?: (x:number,y:number,z:number)=>readonly[number,number];
 }
 
 export interface PropRenderer {
@@ -995,6 +999,9 @@ export function setPropAtlas(key: string, asset: FtxAsset): void {
 /** 批根节点（挂进场景；所有 key 的全局 InstancedMesh 都是它的子节点） */
 const PLANT_BATCH_ROOT = new THREE.Group();
 PLANT_BATCH_ROOT.name = 'plantBatch';
+const PLANT_FRACTURES=new PlantFracturePool();
+export function tickPlantFractures(){PLANT_FRACTURES.step();}
+export function resetPlantFractures(){PLANT_FRACTURES.clear();}
 
 /** 把批根挂进场景（ChunkManager 构造时调用；重复调用安全） */
 export function attachPlantBatchRoot(scene: THREE.Scene): void {
@@ -1005,6 +1012,7 @@ export function attachPlantBatchRoot(scene: THREE.Scene): void {
 interface PlantSeg {
   cx: number;
   cz: number;
+  originX:number;originZ:number;
   batch: PlantBatch;
   /** 段首槽位（全局实例下标） */
   start: number;
@@ -1057,6 +1065,23 @@ export function setPlantCondition(cx:number,cz:number,index:number,ice:number,bu
     return;
   }
 }
+// Snapshot the actual visible atlas frame/matrix before the gameplay removal.
+// The temporary texture fragments don't participate in harvest/physics/save.
+export function startPlantFracture(cx:number,cz:number,index:number,origin?:{x:number;z:number},force=1):boolean{
+  const segs=PLANT_CHUNK_SEGS.get(cx+'|'+cz);if(!segs)return false;
+  for(const seg of segs){
+    const i=seg.planIdx.indexOf(index);
+    if(i<0||seg.hidden)continue;
+    const {batch:b,data}=seg,off=i*6,slot=seg.start+i;
+    const x=data[off],z=data[off+2],seed=Math.floor(hash2(x,z,811)*1000000);
+    const direction=origin?Math.atan2(z-origin.z,x-origin.x):hash2(x,z,427)*Math.PI*2;
+    const condition=b.mesh.geometry.getAttribute('aCondition');
+    const light=b.mesh.geometry.getAttribute('aPlantLight');
+    return PLANT_FRACTURES.spawn({key:b.key,id:cx+'|'+cz+'|'+index,x,y:data[off+1],z,rotation:data[off+3],scale:data[off+4],
+      frame:data[off+5],light:[light.getX(slot),light.getY(slot)],ice:Math.max(0,(condition.getX(slot)*255-1)/254),groundSink:mapDecorByKey(b.key)?.geometry?.params.groundSink??.15,direction,force,seed},b.mat,PLANT_BATCH_ROOT);
+  }
+  return false;
+}
 export function plantHeight(def:MapEntityDecorBase,p:PlannedProp){
   return p.scale*(def.geometry?.params.size??1)*(.8+.4*hash2(p.x*13.7,p.z*7.3,4242));
 }
@@ -1064,6 +1089,19 @@ export function plantHeight(def:MapEntityDecorBase,p:PlannedProp){
 const PLANT_BATCHES = new Map<string, PlantBatch>();
 /** chunkKey"{cx}|{cz}" → 该 chunk 在本批池里登记的全部段（一 key 一段） */
 const PLANT_CHUNK_SEGS = new Map<string, Set<PlantSeg>>();
+/** Refresh shade when a roof changes, without rebuilding the vegetation. */
+export function refreshPlantChunkLighting(cx:number,cz:number,sample:(x:number,y:number,z:number)=>readonly[number,number]):void {
+  const segs=PLANT_CHUNK_SEGS.get(cx+'|'+cz);if(!segs)return;
+  for(const seg of segs){
+    const attr=seg.batch.mesh.geometry.getAttribute('aPlantLight') as THREE.InstancedBufferAttribute;
+    const ox=seg.originX,oz=seg.originZ;
+    for(let i=0;i<seg.count;i++){
+      const o=i*6,d=seg.data;
+      attr.setXY(seg.start+i,...sample(d[o]-ox,d[o+1]+d[o+4]*.55,d[o+2]-oz));
+    }
+    attr.addUpdateRange(seg.start*2,seg.count*2);attr.needsUpdate=true;
+  }
+}
 const EMPTY_F32 = new Float32Array(0);
 
 /** 取/建某 key 的批（几何/材质仍是全局共享的那一份） */
@@ -1094,6 +1132,9 @@ function ensureBatchCapacity(b: PlantBatch, need: number): void {
   condition.setUsage(THREE.DynamicDrawUsage);
   if(b.mesh)condition.array.set(b.mesh.geometry.getAttribute('aCondition').array);
   geometry.setAttribute('aCondition',condition);
+  const light=new THREE.InstancedBufferAttribute(new Uint8Array(cap*2).fill(255),2,true);
+  if(b.mesh)light.array.set(b.mesh.geometry.getAttribute('aPlantLight').array);
+  geometry.setAttribute('aPlantLight',light);
   const mesh = new THREE.InstancedMesh(geometry, b.mat, cap);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const col = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
@@ -1314,6 +1355,7 @@ export function tickPlantGust(dt: number): void {
 
 /** 清空全部批（模式退出 / 渲染器 dispose）：摘 mesh + 释放实例缓冲 */
 function clearPlantBatches(): void {
+  resetPlantFractures();
   for (const b of PLANT_BATCHES.values()) {
     PLANT_BATCH_ROOT.remove(b.mesh);
     b.mesh.geometry.dispose();
@@ -1330,11 +1372,12 @@ export function resetPlantGust(): void {
 }
 
 /** 图集帧 → 合成画布纹理（CPU 合成，与图标管线同款数学；按 key|frame 缓存） */
-const SHARED_PLANT_TEX = new Map<string, THREE.DataArrayTexture>();
+type PlantTextureSet={tex:THREE.DataArrayTexture;residual:THREE.DataArrayTexture;frames:number};
+const SHARED_PLANT_TEX = new Map<string, PlantTextureSet>();
 /** 图集 4 帧 → 纹理数组（sampler2DArray；每帧独立图层与 mipmap）。返回 [纹理, 帧数]。 */
-function getPlantTexture(key: string, asset: FtxAsset): { tex: THREE.DataArrayTexture; frames: number } | null {
+function getPlantTexture(key: string, asset: FtxAsset): PlantTextureSet | null {
   const cached = SHARED_PLANT_TEX.get(key);
-  if (cached) return { tex: cached, frames: Math.min(4, asset.frameCount) };
+  if (cached) return cached;
   try {
     const frames = Math.min(4, asset.frameCount);
     if (frames <= 0) return null;
@@ -1343,6 +1386,9 @@ function getPlantTexture(key: string, asset: FtxAsset): { tex: THREE.DataArrayTe
     const H = Math.max(1, Math.round(f0?.bbox.h ?? f0?.height ?? 256));
     const layer = W * H * 4;
     const data = new Uint8Array(layer * frames);
+    // Reuse the FTX decoder's existing B channel; one R8 plane per frame, no new packaged textures.
+    const RW=Math.ceil(W/2),RH=Math.ceil(H/2);
+    const relief=new Uint8Array(RW*RH*frames).fill(128);
     for (let f = 0; f < frames; f++) {
       const canvas = compositeFrameToCanvas(asset, f);
       const ctx = canvas.getContext('2d')!;
@@ -1352,12 +1398,27 @@ function getPlantTexture(key: string, asset: FtxAsset): { tex: THREE.DataArrayTe
       //   翻转后 v=0 = 图片底边（根部）——与几何 uv 一致。
       if (canvas.width === W && canvas.height === H) {
         const src = img.data;
+        const albedo=softenPlantAlbedo(src,W,H);
+        const pair=asset.getResidualTexture(f)?.image;
+        const residual=pair?.width===W&&pair?.height===H?pair.data:null;
         const rowBytes = W * 4;
         const base = f * layer;
         for (let y = 0; y < H; y++) {
           const srcRow = y * rowBytes;
           const dstRow = base + (H - 1 - y) * rowBytes;
-          data.set(src.subarray(srcRow, srcRow + rowBytes), dstRow);
+          data.set(albedo.subarray(srcRow, srcRow + rowBytes), dstRow);
+        }
+        // Area-average 2x2 residuals on load. Retain the alpha and albedo at full
+        // resolution; this scalar only modulates the lighting, so a low-pass
+        // also suppresses colour quantisation and cuts residual bandwidth.
+        if(residual)for(let y=0;y<RH;y++)for(let x=0;x<RW;x++){
+          let sum=0,n=0;
+          for(let dy=0;dy<2;dy++)for(let dx=0;dx<2;dx++){
+            const sx=x*2+dx,sy=y*2+dy;if(sx>=W||sy>=H)continue;
+            const i=(sy*W+sx)*4;
+            sum+=src[i+3]>=128?residual[i+2]:128;n++;
+          }
+          relief[f*RW*RH+(RH-1-y)*RW+x]=Math.round(sum/n);
         }
       }
     }
@@ -1371,8 +1432,12 @@ function getPlantTexture(key: string, asset: FtxAsset): { tex: THREE.DataArrayTe
     tex.generateMipmaps = true;
     tex.userData.decorShared = true;
     tex.needsUpdate = true;
-    SHARED_PLANT_TEX.set(key, tex);
-    return { tex, frames };
+    const residual=new THREE.DataArrayTexture(relief,RW,RH,frames);
+    residual.name='plant-ftx-residual:'+key;residual.format=THREE.RedFormat;residual.type=THREE.UnsignedByteType;
+    residual.minFilter=THREE.LinearMipmapLinearFilter;residual.magFilter=THREE.LinearFilter;
+    residual.wrapS=residual.wrapT=THREE.ClampToEdgeWrapping;residual.generateMipmaps=true;residual.userData.decorShared=true;residual.needsUpdate=true;
+    const set={tex,residual,frames};SHARED_PLANT_TEX.set(key,set);
+    return set;
   } catch (e) {
     console.warn('[decor] 采集物纹理合成失败:', key, e);
     return null;
@@ -1502,23 +1567,27 @@ export const PROP_LOD_CROSSFADE = 30;
  *  ★ 上部扭动 = VAT（`getPlantVat` 预烘焙；顶点采样偏移，贴图不变形）。
  *  ★ 不透明管线：边缘 `c.a<0.5` 硬裁切（防"透明描边"），不做 alpha 混合。 */
 const SHARED_PLANT_MAT = new Map<string, THREE.ShaderMaterial>();
-function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: number, lod = true): THREE.ShaderMaterial {
+function getPlantMaterial(key: string, tex: THREE.DataArrayTexture,residual:THREE.DataArrayTexture, frames: number, lod = true): THREE.ShaderMaterial {
   const cached = SHARED_PLANT_MAT.get(key);
   if (cached) return cached;
-  const vat = getPlantVat(key);
+  const vat = getPlantVat(key),motion=plantMotionProfile(key);
   const CROSS_HALF = PROP_LOD_CROSSFADE / 2;
   const morphNear = lod ? PROP_LOD_SWITCH_MID - CROSS_HALF : -1; // 未开 lod：不收拢（恒双面片）
   const morphFar = lod ? PROP_LOD_SWITCH_MID + CROSS_HALF : 0;
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: tex },
+      uPlantResidual:{value:residual}, ...plantReliefLight,
+      uPlantReliefStrength:{value:key==='young_tree'?.34:key==='berry_bush'?.20:.18},
+      uPlantSheen:{value:key==='young_tree'?.32:key==='flower_bloom'?.38:.48},
       uFrames: { value: frames },
       uVat: { value: vat },
       uTime: PLANT_TIME,
       uWinter:winter,uWinterRange:winterRange,uWinterSky:winterSky,uSquall:squall,uPoisonAtmosphere:poisonAtmosphere,uPoisonFogRange:poisonFogRange,uPoisonFogColor:poisonFogColor,...plantShock,
-      uVatPeriod: { value: 2.6 },   // VAT 循环周期（秒）
-      uSway: { value: 0.10 },       // 扭动幅度（米；按实例尺寸同比放大）
-      uGustAmp: { value: PROP_GUST_AMP }, // ★ 子弹扫掠顶部扭曲幅度（比 uSway 大一个量级）
+      uVatPeriod: { value: motion.period },   // VAT 循环周期（秒）
+      uSway: { value: motion.sway },       // 扭动幅度（米；按实例尺寸同比放大）
+      uGustAmp: { value: motion.gust },
+      uPlantFlex:{value:new THREE.Vector3(motion.start,motion.end,motion.storm)}, // ★ 子弹扫掠顶部扭曲幅度（比 uSway 大一个量级）
       uMorphNear: { value: morphNear },
       uMorphFar: { value: morphFar },
       uFadeNear: { value: LOD_RANGES[0] },
@@ -1529,12 +1598,15 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
     vertexShader: /* glsl */ `
       ${PLANT_STRESS_VERTEX}
       attribute float aQuad;
+      attribute vec2 aPlantLight;
+      varying vec2 vPlantLight;
       uniform sampler2D uVat;
       uniform float uTime;
       uniform float uVatPeriod;
       uniform vec3 uWinter;
       uniform float uSway;
       uniform float uGustAmp;
+      uniform vec3 uPlantFlex;
       uniform float uMorphNear;
       uniform float uMorphFar;
       uniform float uHideFar;
@@ -1543,10 +1615,12 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
       varying vec2 vUv;
       varying float vFrame;
       varying float vCamDist;
+      varying vec3 vPlantWorld;
       void main() {
         vUv = uv;
         // ★ 实例帧号（instanceColor.r；setColorAt 写入）
         vFrame = instanceColor.r;
+        vPlantLight=aPlantLight;
         // ★ 距离用【实例原点】算（同实例顶点一致 → 不会切出半边）
         vec4 inst = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float d = length(inst.xz - cameraPosition.xz);
@@ -1558,13 +1632,14 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
         }
         // ★ 风幅度随距离渐隐（近段满幅 → uFadeFar 处归零）
         float wind = 1.0 - smoothstep(uFadeNear, uFadeFar, d);
+        float crown=smoothstep(uPlantFlex.x,uPlantFlex.y,uv.y);
         vec2 sway = vec2(0.0);
         float iScale = instanceMatrix[1].y;
         // ★ 2 级（远处）不用 VAT：风已归零的实例跳过采样（省顶点纹理采样 + hash）
-        if (wind > 0.001) {
+        if (wind > 0.001 && crown > .001) {
           float phase = fract(sin(dot(inst.xz, vec2(12.9898, 78.233))) * 43758.5453);
           vec2 vat = texture2D(uVat, vec2(uv.y, fract(uTime / uVatPeriod + phase))).rg * 2.0 - 1.0;
-          sway = vat * uSway * iScale * wind;
+          sway = vat * uSway * iScale * wind * crown;
           // ★ 子弹扫掠顶部扭曲（2026-09-14）：CPU 经 instanceColor.g/b 下发
           //   g=扭曲强度（指数衰减，触发后恢复常规 VAT）、b=随机方向相位。
           //   顶点混合按顶部权重 uv.y²（根部不晃、梢部最猛）——幅度 uGustAmp
@@ -1575,7 +1650,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
             // ★ "更随机"：方向 = 触发相位 + 株 hash 相位 + 随时间旋转（防同向僵摆）
             float gT = uTime * 3.0;
             vec2 gdir = vec2(cos(gph + phase * 6.28318 + gT), sin(gph + phase * 6.28318 + gT));
-            sway += gdir * uGustAmp * gust * iScale * uv.y * uv.y * wind;
+            sway += gdir * uGustAmp * gust * iScale * uv.y * uv.y * wind * crown;
           }
         }
         // ★ 1↔2 级几何缓慢过渡：侧面片宽度 1→0 收拢
@@ -1584,12 +1659,18 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
         if (aQuad > 0.5) lp.x *= (1.0 - k);
         vec4 wp = modelMatrix * (instanceMatrix * vec4(lp, 1.0));
         // ★ 上部扭动：世界 XZ 位移（根部 uv.y=0 → VAT 权重 0 → 底边两点固定）
-        wp.xyz+=stormBend(inst.xyz,iScale,uv.y,wind,sway);
+        wp.xyz+=stormBend(inst.xyz,iScale,uv.y,wind,crown,uPlantFlex.z,sway);
+        vPlantWorld=wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
       ${PLANT_STRESS_FRAGMENT}
+      ${PLANT_RELIEF_GLSL}
+      #ifdef PLANT_FRACTURE
+      varying float vFragmentFade;
+      ${PLANT_FRACTURE_MASK_GLSL}
+      #endif
       uniform sampler2DArray uMap;
       uniform vec3 uWinter,uWinterSky;
       uniform vec2 uWinterRange,uPoisonFogRange;
@@ -1605,13 +1686,20 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
         // ★ 帧号 → 纹理数组图层（四帧合并 1 个 draw call 的关键）
         float fi = clamp(floor(vFrame + 0.5), 0.0, uFrames - 1.0);
         vec4 c = texture(uMap, vec3(vUv, fi));
+        vec3 litColor=plantReliefColor(c,vUv,fi,vCamDist);
         // ★ ① 硬裁切：贴图边缘的半透明过滤像素直接丢弃（防"透明描边"）
         if (c.a < 0.5) discard;
+        #ifdef PLANT_FRACTURE
+        if(!plantFractureInside(vUv))discard;
+        #endif
         // ★ ② LOD3 雾隐：末端 120→140m 用【抖动渐隐】（屏空间 hash 阈值，不混合）
         float a = 1.0 - smoothstep(uHideNear, uHideFar, vCamDist);
         float dith = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+        #ifdef PLANT_FRACTURE
+        a*=vFragmentFade;
+        #endif
         if (a <= dith) discard;
-        c.rgb=weatherPlant(c.rgb,vUv,uWinter);
+        c.rgb=weatherPlant(litColor,vUv,uWinter,plantIrradiance());
         if(uWinter.x>.001){
           float fog=smoothstep(uWinterRange.x,uWinterRange.y,vCamDist);
           c.rgb=mix(c.rgb,uWinterSky,fog*min(1.,uWinter.x*2.));
@@ -1650,7 +1738,7 @@ registerPropRenderer('plant', {
     const b = plantBatchOf(
       def.key,
       getPlantCard(),
-      getPlantMaterial(def.key, built.tex, built.frames, !!def.lod),
+      getPlantMaterial(def.key, built.tex,built.residual, built.frames, !!def.lod),
     );
     // ★ 实例位置：p.x/p.z 是 chunk 本地（0~60，相对 chunk 角）→ 加 chunk 世界原点
     //   写进全局批（批 mesh 挂在场景原点；旧实现靠 chunk group 的 position 偏移）
@@ -1661,6 +1749,7 @@ registerPropRenderer('plant', {
     const seg: PlantSeg = {
       cx: ctx?.cx ?? 0,
       cz: ctx?.cz ?? 0,
+      originX:ox,originZ:oz,
       batch: b,
       start,
       count: n,
@@ -1671,6 +1760,7 @@ registerPropRenderer('plant', {
     const mat = b.mesh.instanceMatrix.array as Float32Array;
     const carr = b.mesh.instanceColor!.array as Float32Array;
     const condition = b.mesh.geometry.getAttribute('aCondition') as THREE.InstancedBufferAttribute;
+    const light=b.mesh.geometry.getAttribute('aPlantLight') as THREE.InstancedBufferAttribute;
     for(let slot=start;slot<start+n;slot++)condition.setXY(slot,1/255,0);
     condition.needsUpdate=true;
     const planIdx = ctx?.planIdx;
@@ -1685,6 +1775,7 @@ registerPropRenderer('plant', {
       const wz = oz + p.z;
       const slot = start + i;
       const d = i * 6;
+      light.setXY(slot,...(ctx?.plantLight?.(p.x,wy+sc*.55,p.z)??[1,1]));
       seg.data[d] = wx; seg.data[d + 1] = wy; seg.data[d + 2] = wz;
       seg.data[d + 3] = p.rotY; seg.data[d + 4] = sc; seg.data[d + 5] = frame;
       seg.planIdx[i] = planIdx ? planIdx[i] : i;
@@ -1697,6 +1788,7 @@ registerPropRenderer('plant', {
       b.gust[slot] = 0; b.dir[slot] = 0; b.last[slot] = -Infinity; b.lastDrop[slot] = -Infinity;
       b.dirty.delete(slot);
     }
+    light.addUpdateRange(start*2,n*2);light.needsUpdate=true;
     b.mesh.instanceMatrix.needsUpdate = true;
     b.mesh.instanceColor!.needsUpdate = true;
     b.segs.add(seg);
@@ -1714,7 +1806,7 @@ registerPropRenderer('plant', {
     // ★ 先清批（实例 buffer 引用着共享几何/材质），再释放共享资源
     clearPlantBatches();
     PLANT_BATCH_ROOT.removeFromParent();
-    for (const t of SHARED_PLANT_TEX.values()) t.dispose();
+    for (const t of SHARED_PLANT_TEX.values()) {t.tex.dispose();t.residual.dispose();}
     SHARED_PLANT_TEX.clear();
     for (const m of SHARED_PLANT_MAT.values()) m.dispose();
     SHARED_PLANT_MAT.clear();

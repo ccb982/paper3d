@@ -34,7 +34,7 @@ const WATER_FINE_IDLE_SEC = 1.5;
 import {
   bakeChunkMaps, assembleChunkMaps,
   getCachedChunkMaps, cacheChunkMaps, trimBakeCache,
-  type ChunkMaps,
+  chunkLightSampler, type ChunkMaps,
 } from './ChunkAppearance';
 import { terrainBaker, type BakeResult } from './TerrainBaker';
 import { terrainPatch } from './TerrainPatch';
@@ -62,7 +62,7 @@ import { WallMaterial } from './TerrainMaterial';
 import {
   disposePropRenderers, PROP_LOD_FADE_FAR,
   unregisterPlantGustChunk, resetPlantGust,
-  attachPlantBatchRoot, setPlantChunkVisible,
+  attachPlantBatchRoot, setPlantChunkVisible, startPlantFracture, refreshPlantChunkLighting,
 } from './decor/MapEntityDecorBase';
 import { FINE_S_NEAR, FINE_S_FAR } from './FaceBuild';
 import { PHYS_GRID } from './IncrementalGeometry';
@@ -4930,6 +4930,18 @@ const key2 = chunkKeyOf(cx, cz);
    * createStructuralGround（都在 replaceChunk 之后）。
    */
   /** 首建和局部重贴共用一条路径。家具不占用资源序号，空的野外道具层也能装配房间。 */
+  /** Sample the same static terrain irradiance as the chunk top material.
+   * Roofs are a separate geometry layer; the authoritative ceiling query
+   * suppresses direct light and reduces ambient fill under intact cover. */
+  private plantLightSampler(cx:number,cz:number){
+    const ground=chunkLightSampler(getCachedChunkMaps(this.raster.worldSeed,cx,cz));
+    const ox=cx*CHUNK_SIZE,oz=cz*CHUNK_SIZE;
+    return (x:number,y:number,z:number):readonly[number,number]=>{
+      const l=ground(x,z);
+      return this.raster.underRoof(ox+x,y,oz+z)?[l[0]*.035,l[1]*.40]:l;
+    };
+  }
+
   private buildDressedProps(cx: number, cz: number, decor: DecorPlan): THREE.Object3D | null {
     const planIdx: number[] = [];
     const visible: PlannedProp[] = [];
@@ -4941,6 +4953,7 @@ const key2 = chunkKeyOf(cx, cz);
     const layer = visible.length ? buildPropLayer(visible, {
       cx, cz, originX: cx * CHUNK_SIZE, originZ: cz * CHUNK_SIZE,
       planIdx, removedOf: this.crystalRemovedOf(cx, cz),
+      plantLight:this.plantLightSampler(cx,cz),
     }) : null;
     const cd = this.raster.getChunkData(cx, cz);
     if (!cd?.building?.tiles.length) return layer;
@@ -5074,6 +5087,7 @@ const key2 = chunkKeyOf(cx, cz);
   /** 洞顶是必需的地形上层，不是延迟加载的装饰。
    * 与细块同帧装配，替换/挖洞顶时共用同一入口；装饰队列完全不拥有它。 */
   private attachCaveRoof(cx:number,cz:number,group:THREE.Object3D):void {
+    refreshPlantChunkLighting(cx,cz,this.plantLightSampler(cx,cz));
     const key=chunkKeyOf(cx,cz),cd=this.raster.getChunkData(cx,cz);
     const old=this.caveMeshes.get(key);
     if(old){old.parent?.remove(old);this.disposeVisual(old);this.caveMeshes.delete(key);}
@@ -5101,6 +5115,7 @@ const key2 = chunkKeyOf(cx, cz);
   /** ★ 采集落地：标记已采 + 只刷新该 chunk 道具层（围裙/台座/地形不动）。
    *  采集后已采株从渲染与查询索引中一起移除（先拆旧层/旧碰撞体，再重贴）。 */
   harvestProp(cx: number, cz: number, index: number): void {
+    startPlantFracture(cx,cz,index);
     this.raster.markPropHarvested(cx, cz, index);
     const key = chunkKeyOf(cx, cz);
     const group = this.meshes.get(key);
