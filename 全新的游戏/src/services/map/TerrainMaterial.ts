@@ -127,7 +127,7 @@ const registry = new Set<TerrainMaterial>();
 export const MATERIAL_SLOTS = 32;
 
 // 墙面不能复用顶面的低频色图，保留与 materialLow 对应的慢变化部分。
-const MATERIAL_LOW_DISPATCH = SURFACE_LAYERS.slice(0, SURFACE_LAYERS.indexOf('chips'))
+const MATERIAL_LOW_DISPATCH = SURFACE_LAYERS
   .map((name, i) => name === 'water' || name === 'pebble' ? '' :
     `    if (fn == ${i}) low=mat_${name}_lo(f,w,id);`)
   .join('\n');

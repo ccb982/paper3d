@@ -37,13 +37,13 @@ function cells(x,y,n,m,seed) {
   return {id,dx,dy,edge:(sqrt(next)-sqrt(r))*.5*N/sqrt(n*m)};
 }
 
-// 三个画布分别记录相对明度、材质专用第二色/湿度遮罩和起伏高度。
-const L=new Float32Array(S*S), G=L.slice(), H=L.slice();
+// 两个画布分别记录相对明度、材质专用第二色/湿度遮罩；法线由实时解析算法产生。
+const L=new Float32Array(S*S), G=L.slice();
 function plate(draw){
   for(let j=0;j<S;j++) for(let i=0;i<S;i++){
     const x=(i+.5)/AA,y=(j+.5)/AA,u=x/N,v=y/N,k=i+j*S;
-    const [tone,dye,h]=draw(x,y,u,v,wash(u,v,5,5,7),wash(u,v,18,18,31));
-    L[k]=tone; G[k]=dye; H[k]=h;
+    const [tone,dye]=draw(x,y,u,v,wash(u,v,5,5,7),wash(u,v,18,18,31));
+    L[k]=tone; G[k]=dye;
   }
 }
 // 带旋转的轮廓画笔，可跨越四边。负高度压出棱角/缺口，正高度堆积石子和叶片。
@@ -59,7 +59,7 @@ function stroke(x,y,x2,y2,width,tone,dye,h,opacity=1,bow=0,end=.14) {
   stamp((x+x2)/2,(y+y2)/2,hypot(x2-x,y2-y)/2,width+abs(bow),Math.atan2(y2-y,x2-x),(k,t,q)=>{
     const side=(q*(width+abs(bow))-bow*(1-t*t))/(width*mix(1,end,(t+1)/2));
     const a=opacity*(1-smooth(.38,1,abs(side)));
-    L[k]=mix(L[k],tone+.085*side,a); G[k]=mix(G[k],dye,a); H[k]+=h*a;
+    L[k]=mix(L[k],tone+.085*side,a); G[k]=mix(G[k],dye,a);
   });
 }
 function shard(x,y,len,r,angle,tone,dye,relief,round=.75) {
@@ -67,7 +67,7 @@ function shard(x,y,len,r,angle,tone,dye,relief,round=.75) {
     const d=mix(max(abs(t),abs(q),abs(t*.62+q*.7)),hypot(t,q),round)*1.35;
     const shadow=band(d-1,.33),a=1-smooth(.8,1.02,d);
     L[k]=mix(L[k]-.24*shadow, tone-.19*d+.14*band(d-.72,.17)+.08*t,a);
-    G[k]=mix(G[k],dye,a); H[k]+=relief*a*(1-.52*d*d);
+    G[k]=mix(G[k],dye,a);
   });
 }
 function scatter(groups,count,size,aspect,relief,round,seed) {
@@ -126,7 +126,7 @@ function pores(count,seed,radius,depth) {
     const r=radius*(.35+.65*random(i,seed+2)**2);
     stamp(N*random(i,seed),N*random(i,seed+1),r,r*.76,random(i,seed+3)*tau,(k,t,q)=>{
       const d=depth*(1-smooth(.24,1,t*t+q*q));
-      L[k]-=d*.84; H[k]-=d;
+      L[k]-=d*.84;
     });
   }
 }
@@ -264,80 +264,34 @@ const art = {
     plate((x,y,u,v,a,b)=>[.15*a+.018*b,.09*a,.12*a]);
     scatter(16,4,10.1,.95,.38,.89,86);
   },
-  // 约 5 mm/texel 的近景层。小孔、木纤维、砂砾和霜粒主要表现为微法线。
-  chips(){
-    plate((x,y,u,v,a,b)=>[.056*a+.038*b,0,.16*b]);
-    pores(400,921,2.5,.27);
-    scatter(14,3,3.4,.76,.21,.22,11);
-  },
-  fibre(){
-      plate((x,y,u,v,a,b)=>{
-        const trace=wash(u,v,3,45,92),ridge=wash(u,v,7,108,94);
-        return [.074*trace+.048*ridge,0,.088*trace+.055*ridge];
-      });
-    for(let i=0;i<66;i++)stroke(random(i,17)*N,random(i,92)*N,random(i,17)*N+28,random(i,92)*N+1,1.48,.18*signed(i,28),0,.16,.62,.7);
-  },
-  silt(){
-    plate((x,y,u,v,a,b)=>[.038*a+.044*b,0,.13*b]);
-    scatter(60,5,2.6,.86,.19,.64,5);
-  },
-  frost(){
-    plate((x,y,u,v,a,b)=>[.06*a+.06*b,0,.10*b]);
-    for(let i=0;i<38;i++){
-      const x=random(i,8)*N,y=random(i,13)*N,a=signed(i,11)*3;
-      stroke(x,y,x+cos(a)*14,y+sin(a)*14,1.24,.32,.1,.08,.52);
-    }
-  },
+
 };
 
 function layer(name){
   art[name]();
-  const pixels=Buffer.alloc(N*N*4),height=new Float32Array(N*N);
+  const pixels=Buffer.alloc(N*N*2);
   let mean=0;
   for(let i=0;i<L.length;i++)mean+=L[i]/L.length;
   const byte=x=>Math.round(clamp(.5+x*.5)*255);
   for(let y=0;y<N;y++)for(let x=0;x<N;x++){
     const i=y*N+x,k=(y*S+x)*2;
     const avg=f=>(f[k]+f[k+1]+f[k+S]+f[k+S+1])*.25;
-    pixels[4*i]=byte(avg(L)-mean);
-    pixels[4*i+1]=byte(avg(G));
-    height[i]=avg(H);
+    pixels[2*i]=byte(avg(L)-mean);
+    pixels[2*i+1]=byte(avg(G));
   }
-  // 预计算可线性过滤的切平面坡度，禁止在材质交界对屏幕采样值做差分。
-  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
-    const i=y*N+x;
-    pixels[4*i+2]=byte((height[y*N+wrap(x-1,N)]-height[y*N+wrap(x+1,N)])*1.05);
-    pixels[4*i+3]=byte((height[wrap(y-1,N)*N+x]-height[wrap(y+1,N)*N+x])*1.05);
-  }
-  // 先量化再预滤。非功能性色偏的步长更大，保留水洼、霜层、热缝的遮罩精度。
   const dyeStep=['ice','mud','pit'].includes(name)?4:['brick','cement'].includes(name)?8:16;
-  const steps=[8,dyeStep,8,8];
+  const steps=[8,dyeStep];
   for(let i=0;i<pixels.length;i++){
-    const d=steps[i%4];
+    const d=steps[i%2];
     pixels[i]=min(255,d*Math.round(pixels[i]/d));
   }
   return pixels;
 }
-// 真实面积平均，不在低分辨率把消失的图案锐化回来。颜色、遮罩与法线共同收敛。
-function mipChain(base){
-  const levels=[base];
-  let prev=base;
-  for(let n=N/2;n>=1;n/=2){
-    const avg=Buffer.alloc(n*n*4);
-    for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-      const i=(y*n+x)*4,j=(2*y*2*n+2*x)*4,k=j+8*n;
-      for(let c=0;c<4;c++)avg[i+c]=Math.round((prev[j+c]+prev[j+4+c]+prev[k+c]+prev[k+4+c])*.25);
-    }
-    levels.push(avg);
-    prev=avg;
-  }
-  return levels;
-}
-const chains=SURFACE_LAYERS.map(name=>mipChain(layer(name)));
-const raw=Buffer.concat(chains[0].flatMap((_,i)=>chains.map(chain=>chain[i])));
+// WebGL2 generates the real RG8 mip chain at upload.
+const raw=Buffer.concat(SURFACE_LAYERS.map(layer));
 const packed=deflateSync(raw,{level:9});
 if(process.argv.includes('--check')){
   const {inflateSync}=await import('node:zlib');
   if(!inflateSync(readFileSync(file)).equals(raw))throw Error('地块数据与生成器不符');
 }else writeFileSync(file,packed);
-console.log('terrain-surfaces.bin',SURFACE_LAYERS.length,'layers',chains[0].length,'mips',packed.byteLength,'bytes, GPU',raw.byteLength);
+console.log('terrain-surfaces.bin',SURFACE_LAYERS.length,'RG8 layers',packed.byteLength,'bytes, base GPU',raw.byteLength);

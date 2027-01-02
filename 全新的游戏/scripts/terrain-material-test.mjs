@@ -5,7 +5,7 @@ import {inflateSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {SURFACE_LAYERS,SURFACE_SIZE,materialFnIndex} from './src/services/map/TerrainSurfaceCatalog';
-import {makeSurfaceTexture,SURFACE_LOD} from './src/services/map/TerrainSurface';
+import {makeSurfaceTexture,SURFACE_LOD,TERRAIN_SURFACE_GLSL} from './src/services/map/TerrainSurface';
 import {allTiles,TILE_FLAT_SAND} from './src/services/map/Tiles';
 import {resolveTileLook} from './src/services/map/TileMaterials';
 import {groupByKey} from './src/services/map/TileGroups';
@@ -14,8 +14,8 @@ import {configureTerrainMaterialStorage,packTerrainMaterialTable,TerrainMaterial
         terrainAmbient,updateTerrainLighting,updateWallMaterialsLighting} from './src/services/map/TerrainMaterial';
 
 function measure(data, layer, n) {
-  const offset=layer*n*n*4;
-  const r=(x,y)=>data[offset+4*((y & (n-1))*n+(x & (n-1)))]-128;
+  const offset=layer*n*n*2;
+  const r=(x,y)=>data[offset+2*((y & (n-1))*n+(x & (n-1)))]-128;
   let sum=0, squared=0, residual=0, quiet=0;
   for(let y=0;y<n;y++) for(let x=0;x<n;x++){
     const c=r(x,y), neighbors=(r(x-1,y)+r(x+1,y)+r(x,y-1)+r(x,y+1))/4;
@@ -32,16 +32,24 @@ function measure(data, layer, n) {
 const raw=inflateSync(readFileSync('src/services/map/terrain-surfaces.bin'));
 assert.throws(()=>makeSurfaceTexture(raw.subarray(1)),/尺寸/);
 const texture=makeSurfaceTexture(raw);
-assert.equal(texture.mipmaps.length,Math.log2(SURFACE_SIZE)+1);
-assert.equal(texture.generateMipmaps,false);
+assert.equal(texture.format,THREE.RGFormat);
+assert.equal(texture.image.data.byteLength,SURFACE_SIZE*SURFACE_SIZE*SURFACE_LAYERS.length*2);
+assert.equal(texture.generateMipmaps,true);
+assert.equal((TERRAIN_SURFACE_GLSL.match(/textureGrad\(uSurfaces/g)||[]).length,1);
+assert.ok(TERRAIN_SURFACE_GLSL.includes('analyticHeightGradient'));
+assert.ok(!TERRAIN_SURFACE_GLSL.includes('a.ba'));
 assert.equal(texture.minFilter,THREE.LinearMipmapLinearFilter);
 assert.equal(texture.image.depth,SURFACE_LAYERS.length);
-const count=SURFACE_LAYERS.indexOf('chips');
+const count=SURFACE_LAYERS.length;
+assert.equal(count,14);
+// Independent area-average reference verifies the RG data remain well behaved at every mip.
+const mips=[{width:SURFACE_SIZE,height:SURFACE_SIZE,data:raw}];
+for(let n=SURFACE_SIZE/2;n>=1;n/=2){const last=mips.at(-1).data, data=new Uint8Array(n*n*count*2);for(let l=0;l<count;l++)for(let y=0;y<n;y++)for(let x=0;x<n;x++)for(let c=0;c<2;c++){const j=l*4*n*n*2+(y*4*n+x*2)*2+c;data[(l*n*n+y*n+x)*2+c]=Math.round((last[j]+last[j+2]+last[j+4*n]+last[j+4*n+2])/4);}mips.push({width:n,height:n,data});}
 let maxResidual=0,minSD=Infinity,maxSD=0,minQuiet=1;
-for(const [i,{width:n,height,data}] of texture.mipmaps.entries()){
+for(const [i,{width:n,height,data}] of mips.entries()){
   assert.equal(n,SURFACE_SIZE>>i);
   assert.equal(n,height);
-  assert.equal(data.length,4*n*n*SURFACE_LAYERS.length);
+  assert.equal(data.length,2*n*n*SURFACE_LAYERS.length);
   if(n<32) continue;
   // 平静底色必须占绝大多数，局部结构不能被抹平。R 是相对明度。
   for(let k=0;k<count;k++){
@@ -50,7 +58,7 @@ for(const [i,{width:n,height,data}] of texture.mipmaps.entries()){
     assert.ok(Math.abs(mean)<3,name+' luminance drift '+mean);
     assert.ok(sd>3 && sd<24,name+' contrast '+sd);
     assert.ok(quiet>.74,name+' quiet coverage '+quiet);
-    if(i>0)assert.ok(sd<=measure(texture.mipmaps[i-1].data,k,n*2).sd+.12,name+' mip contrast must not be boosted');
+    if(i>0)assert.ok(sd<=measure(mips[i-1].data,k,n*2).sd+.12,name+' mip contrast must not be boosted');
     minQuiet=Math.min(minQuiet,quiet);
     assert.ok(noise<.65,name+' high frequency residual '+noise);
     minSD=Math.min(minSD,sd);maxSD=Math.max(maxSD,sd);maxResidual=Math.max(maxResidual,noise);
@@ -58,8 +66,8 @@ for(const [i,{width:n,height,data}] of texture.mipmaps.entries()){
 }
 // The runtime bevels must coincide with the mortar and plank edges baked in the base layer.
 for(const [name,rows] of [['brick',4],['cement',2],['wood',16]]){
-  const n=SURFACE_SIZE, h=n/rows, off=SURFACE_LAYERS.indexOf(name)*n*n*4;
-  const red=(x,y)=>raw[off+4*(x+y*n)];
+  const n=SURFACE_SIZE, h=n/rows, off=SURFACE_LAYERS.indexOf(name)*n*n*2;
+  const red=(x,y)=>raw[off+2*(x+y*n)];
   for(let row=0;row<rows;row++){
     const y=row*h;
     let seam=0;
@@ -72,19 +80,17 @@ for(const [name,rows] of [['brick',4],['cement',2],['wood',16]]){
     assert.ok(end/h>12,name+' end joint '+row);
   }
 }
-// Near layers are also subdued. Preserve intentional wet and glowing masks independently of albedo.
-for(let k=count;k<SURFACE_LAYERS.length;k++)assert.ok(measure(texture.mipmaps[0].data,k,SURFACE_SIZE).sd<6);
+// Preserve intentional wet and glowing masks independently of albedo.
 const maskStats=(name)=>{
-  const k=SURFACE_LAYERS.indexOf(name),n=SURFACE_SIZE,off=k*n*n*4;
-  const values=raw.subarray(off,off+n*n*4).filter((v,i)=>i%4===1);
+  const k=SURFACE_LAYERS.indexOf(name),n=SURFACE_SIZE,off=k*n*n*2;
+  const values=raw.subarray(off,off+n*n*2).filter((v,i)=>i%2===1);
   return {low:values.reduce((a,b)=>Math.min(a,b),255),high:values.reduce((a,b)=>Math.max(a,b),0)};
 };
 assert.ok(maskStats('mud').high>210&&maskStats('mud').low<130);
 assert.ok(maskStats('ice').high>180&&maskStats('ice').low<160);
 assert.ok(maskStats('pit').high>165);
 assert.ok(readFileSync('src/services/map/terrain-surfaces.bin').length<600_000);
-assert.deepEqual(SURFACE_LOD.close,[8,14]);
-assert.ok(SURFACE_LOD.close[1]<SURFACE_LOD.relief[0] && SURFACE_LOD.relief[1]<SURFACE_LOD.structure[0]);
+assert.ok(SURFACE_LOD.relief[1]<SURFACE_LOD.structure[0]);
 const tiles=allTiles();
 assert.ok(tiles.length>=19);
 const cfg=buildTileRenderConfig({blockTypes:new Uint8Array(225)});
@@ -98,7 +104,7 @@ for(const tile of tiles){
   const slots=cfg.params.slice(p,p+16);
   assert.ok(slots.every(Number.isFinite),tile.key);
   assert.deepEqual(packed.slice(t+16,t+32),slots);
-  assert.ok(slots[8]>0 && slots[9]>=count && slots[9]<SURFACE_LAYERS.length && slots[10]>0,tile.key);
+  assert.ok(slots[8]>0 && slots[9]>=2 && slots[9]<=12 && slots[10]>0,tile.key);
 }
 // Hazard/guide artwork does not enable a 4m ground-tile outline.
 assert.equal(TILE_FLAT_SAND.visual.borderLine,false);
@@ -126,7 +132,7 @@ for(const [mobile,budget,table] of [[true,1024,true],[false,224,true],[false,102
   top.dispose(); wall.dispose();
 }
 map.dispose();cfg.tileIds.dispose();texture.dispose();
-console.log('PASS',tiles.length,'tiles',SURFACE_LAYERS.length,'layers',texture.mipmaps.length,'mips',
+console.log('PASS',tiles.length,'tiles',SURFACE_LAYERS.length,'layers',mips.length,'mips',
             {minSD,maxSD,maxResidual,minQuiet},'mobile + desktop + constrained GPU, daylight');
 `;
 const result=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false});

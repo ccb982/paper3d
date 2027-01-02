@@ -2,25 +2,18 @@ import * as THREE from 'three';
 import { SURFACE_LAYERS, SURFACE_SIZE, materialFnIndex } from './TerrainSurfaceCatalog';
 import { LOD_RANGES } from '../visibility';
 
-// 色彩由区域调色板与材质表决定。RGBA 是线性数据，BA 为沿纹理轴的坡度。
-// 每种材质占一层，Repeat 和 mip 链都不会把另一类地块的颜色卷入边界。
-export function makeSurfaceTexture(bytes: Uint8Array, size = SURFACE_SIZE): THREE.CompressedArrayTexture {
-  const mips = [];
-  let offset = 0;
-  for (let n = size; n >= 1; n >>= 1) {
-    const end = offset + n*n*SURFACE_LAYERS.length*4;
-    mips.push({ data: bytes.subarray(offset, end), width: n, height: n });
-    offset = end;
-  }
-  if (bytes.length !== offset) throw Error('地表纹理尺寸不符');
-  // Three r185 的 DataArrayTexture 只上传第 0 级。CompressedArrayTexture 的 RGBA
-  // 路径会逐级调用 texSubImage3D，使用普通 RGBA8，不需要 GPU 压缩格式扩展。
-  const tex = new THREE.CompressedArrayTexture(mips, size, size, SURFACE_LAYERS.length,
-    THREE.RGBAFormat as THREE.CompressedPixelFormat, THREE.UnsignedByteType);
-  tex.name = 'terrain-surfaces';
+// RG8: only signed luminance and material-specific dye/wet/heat mask.
+// WebGL2 generates the filtered mip chain once. A DataArrayTexture keeps each
+// material in its own repeatable layer; no legacy BA slope or close-up map.
+export function makeSurfaceTexture(bytes: Uint8Array, size = SURFACE_SIZE): THREE.DataArrayTexture {
+  if (bytes.length !== size*size*SURFACE_LAYERS.length*2) throw Error('地表纹理尺寸不符');
+  const tex = new THREE.DataArrayTexture(bytes,size,size,SURFACE_LAYERS.length);
+  tex.name = 'terrain-surfaces-rg8';
+  tex.format = THREE.RGFormat;
+  tex.type = THREE.UnsignedByteType;
   tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.generateMipmaps = false;
+  tex.generateMipmaps = size > 1;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = size > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
   tex.anisotropy = size > 1 ? 2 : 1;
@@ -29,7 +22,7 @@ export function makeSurfaceTexture(bytes: Uint8Array, size = SURFACE_SIZE): THRE
 }
 
 // 与地形预热件同寿命，不挂到某一块的销毁队列。等待下载时继续显示现有的区域烘焙色。
-const surfaceUniform = { value: makeSurfaceTexture(new Uint8Array(SURFACE_LAYERS.length*4).fill(128), 1) };
+const surfaceUniform = { value: makeSurfaceTexture(new Uint8Array(SURFACE_LAYERS.length*2).fill(128), 1) };
 let loading: Promise<boolean> | undefined;
 async function loadSurfaces(): Promise<boolean> {
   const response = await fetch(new URL('./terrain-surfaces.bin', import.meta.url));
@@ -49,14 +42,14 @@ export function prepareTerrainSurfaces(): Promise<boolean> {
     return false;
   });
 }
-export function terrainSurfaceUniform(): THREE.IUniform<THREE.CompressedArrayTexture> {
+export function terrainSurfaceUniform(): THREE.IUniform<THREE.DataArrayTexture> {
   if (typeof document !== 'undefined') void prepareTerrainSurfaces();
   return surfaceUniform;
 }
 
 // 与网格 LOD 解耦。完整特写覆盖默认跟随相机，远端的两段过渡跟随平台视距。
 export const SURFACE_LOD = {
-  close: [8, 14], relief: [LOD_RANGES[0]*.62, LOD_RANGES[0]],
+  relief: [LOD_RANGES[0]*.62, LOD_RANGES[0]],
   structure: [LOD_RANGES[1]*.75, LOD_RANGES[1]],
 } as const;
 const range = (r: readonly number[]) => r.map(n => n.toFixed(2)).join(', ');
@@ -70,8 +63,30 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     float heat;
     float wear;
   };
-  vec4 readSurface(vec2 p, float layer, vec2 dx, vec2 dy) {
-    return (textureGrad(uSurfaces, vec3(p,layer),dx,dy)*255.0-128.0)/127.0;
+  vec2 readSurface(vec2 p, float layer, vec2 dx, vec2 dy) {
+    return (textureGrad(uSurfaces, vec3(p,layer),dx,dy).rg*255.0-128.0)/127.0;
+  }
+  // Derivative of cubic interpolated value noise, not four height evaluations.
+  // Each corner is hashed once with the terrain's existing h21; derivatives
+  // are continuous at lattice edges, in world coordinates, and need no image.
+  vec2 analyticHeightGradient(vec2 p) {
+    vec2 i=floor(p), f=fract(p);
+    // Wrap integer lattice corners, including neighbours, so the periodic
+    // numerical precision guard does not produce a seam.
+    float a=h21(mod(i,4096.));
+    float b=h21(mod(i+vec2(1.,0.),4096.));
+    float c=h21(mod(i+vec2(0.,1.),4096.));
+    float d=h21(mod(i+vec2(1.),4096.));
+    vec2 u=f*f*(3.-2.*f), du=6.*f*(1.-f);
+    return vec2(mix(b-a,d-c,u.y)*du.x,mix(c-a,d-b,u.x)*du.y);
+  }
+  vec2 terrainAnalyticSlope(vec2 p,vec2 frequency,float foot,float strength) {
+    // Fade before the lattice becomes sub-pixel; skip the hash work completely
+    // outside the resolvable band. Constant slope amplitude, independent of scale.
+    float coverage=1.-smoothstep(.26,.69,foot*max(frequency.x,frequency.y));
+    if(coverage<=.001 || strength<=.001) return vec2(0.);
+    vec2 gradient=analyticHeightGradient(p*frequency);
+    return -gradient*(frequency/max(frequency.x,frequency.y))*strength*coverage;
   }
   // 缝宽按世界米计。对两个方向分别计算一个像素内的实际覆盖率，直角处只扣一次。
   vec2 jointCoverage(vec2 edge, vec2 pixel, float halfWidth) {
@@ -128,9 +143,9 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
       dx=J*dx;
       dy=J*dy;
     }
-    vec4 a=readSurface(p*style.x,float(fn),dx*style.x,dy*style.x);
+    vec2 a=readSurface(p*style.x,float(fn),dx*style.x,dy*style.x);
     float relief=(1.-smoothstep(${range(SURFACE_LOD.relief)},distCam))*(1.-smoothstep(.064,.27,foot));
-    float closeUp=(1.-smoothstep(${range(SURFACE_LOD.close)},distCam))*(1.-smoothstep(.018,.080,foot));
+    vec2 jointSlope=vec2(0.);
     if(stone || wood){
       float halfWidth=wood?.0055:(brick?.013:.010);
       vec2 core=jointCoverage(edge,pixel,halfWidth);
@@ -142,26 +157,29 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
       float gap=core.x+core.y-core.x*core.y;
       float chip=cut.x+cut.y-cut.x*cut.y-gap;
       a.r+=((lip.x+lip.y)*.205-depth*gap-.32*chip)*relief;
-      // 坡度先转回贴图轴，最后随 BA 一起投回几何切面。
-      a.ba+=J*(toward*lip)*(wood?.62:1.16);
+      // 灰缝形状有解析的横截面，直接用墙/地面的世界投影坐标求斜率。
+      jointSlope=toward*lip*(wood?.62:1.16);
     }
     if(fn==${materialFnIndex('mud')}){
       s.wet=smoothstep(.12,.78,a.g)*structure;
-      closeUp*=1.-.92*s.wet;
     }
     if(fn==${materialFnIndex('ice')}) s.wet=(1.-smoothstep(.1,.72,a.g))*structure;
     if(fn==${materialFnIndex('pit')}) s.heat=smoothstep(.23,.82,a.g)*structure;
     // 板面被踩磨后会出现宽而弱的反光。G 负值标出积灰的缝和端纹，保留哑光。
     if(stone || wood) s.wear=clamp(.52+a.g*1.35+.35*a.r,0.,1.)*relief;
-    if(closeUp>.001) {
-      // 高频主要影响掠光，不能盖过原有的明度结构。板缝和水洼内压低颗粒。
-      const float fine=.745;
-      vec4 micro=readSurface(p*fine,style.y,dx*fine,dy*fine);
-      if(stone || wood) closeUp*=smoothstep(-.72,-.08,a.r);
-      a.r+=micro.r*(wood?1.08:.69)*closeUp;
-      a.ba+=micro.ba*1.46*closeUp;
+    // The procedural height field is independent of the baked colour sample.
+    // Directional material slopes are generated in the same world projection
+    // as the joints (wood fibres / rock strata / windblown sand).
+    if(relief>.001){
+      vec2 frequency=vec2(style.y);
+      if(wood) frequency.x*=.18;
+      else if(fn==${materialFnIndex('rock')}) frequency.x*=.45;
+      else if(fn==${materialFnIndex('sand')}) frequency.x*=.28;
+      float strength=style.w*.58*relief*(1.-.92*s.wet);
+      vec2 q=water?w+vec2(.28,.17)*uTime:w;
+      vec2 fine=terrainAnalyticSlope(q,frequency,foot,strength);
+      s.slope=fine+jointSlope*style.w*relief*.84;
     }
-    s.slope=(a.ba*J)*style.w*relief*.84;
     // 中远景保留图案，降低材质内部的对比度，避免和角色、道路、警示标记争抢视线。
     float strength=mix(.68,1.,relief);
     s.lch=vec3(a.r*style.z*strength, a.g*matDye(id)*.58)*structure;
