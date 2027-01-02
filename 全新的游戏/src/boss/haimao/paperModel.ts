@@ -52,6 +52,7 @@ export class PaperModel {
   private bomb=makePropMesh('bomb');
   private matrix=new THREE.Matrix4();
   private v=new THREE.Vector3();
+  private tip=new THREE.Vector3();
   private dir=new THREE.Vector3();
   private q=new THREE.Quaternion();
   private initialized=false;
@@ -123,6 +124,13 @@ export class PaperModel {
     const plate=this.plates.find(p=>p.index===bone||p.skin?.binding.segBody.includes(bone)||
       (p.arm?.hasWrist&&p.arm.otherIndex===bone));
     if(plate)woundAt(plate.mesh,point,plate.layers);
+  }
+
+  /** Match the local blade tip and lit fuse of makePropMesh after hand smoothing. */
+  weaponTip() {
+    if(this.sword.visible)return this.sword.localToWorld(this.tip.set(0,.495,0));
+    if(this.bomb.visible)return this.bomb.localToWorld(this.tip.set(.028,.242,.012));
+    return undefined;
   }
 
   update(pose:Pose,dt:number,groundY:number) {

@@ -22,10 +22,10 @@ try{
   await page.waitForFunction(()=>!!window.__ppMode?.()?.baseScene,{timeout:120000});
   await page.evaluate(()=>window.__ppEnterWorld());
   await page.waitForFunction(()=>!!window.__ppMode?.()?.visitorManager&&!!window.__ppMode?.()?.relay,{timeout:120000});
-  await page.evaluate(()=>{
+  await page.evaluate(async()=>{
     const m=window.__ppMode();
     m.takeoff=false;m.landing=null;m.camBlend=null;m.finishDock();
-    m.visitorManager.beginDay(m.curDay);
+    m.visitorManager.beginDay(m.curDay);await m.visitorManager.spawnDebug('tutou',()=>({x:m.player.position.x+2.5,y:m.player.position.y,z:m.player.position.z,interior:false}));
   });
   await page.waitForFunction(()=>window.__ppMode().visitorManager.visitors.some(v=>v.def.id==='tutou'));
   const enter=await page.evaluate(async()=>{

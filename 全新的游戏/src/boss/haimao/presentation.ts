@@ -1,7 +1,7 @@
 import type { Scene,Camera } from 'three';
-import type { FxBeamHandle,FxStudioHandle } from '../../fx';
+import { HaimaoEffects } from './haimaoEffects';
 import { renderManager } from '../../services/render/RenderManager';
-import { METRES_PER_GAME_UNIT as unit, PLAYER_RANGE_M, type Frame,type Point,type Target,type CombatSignal } from '@haimao/contract';
+import { PLAYER_RANGE_M, type Frame,type Point,type Target,type CombatSignal } from '@haimao/contract';
 import type { HaimaoEntity } from './haimaoEntity';
 import type { SceneAdapter } from './sceneAdapter';
 import { PaperModel, paperTextures } from './paperModel';
@@ -32,9 +32,7 @@ export class HaimaoView {
   private status=document.createElement('span');
   private detail=document.createElement('span');
   private hp=document.createElement('i');
-  private marker?:FxStudioHandle;
-  private warning?:FxBeamHandle;
-  private shots=new Map<number,FxStudioHandle>();
+  private effects?:HaimaoEffects;
   private latest?:Frame;
   private attached=false;
   private visible=true;
@@ -52,12 +50,13 @@ export class HaimaoView {
     this.root.append(name,this.status,this.detail,bar);
   }
   setVisible(v:boolean) {
+    if(!v)this.effects?.clear();
     this.visible=v;
     this.root.hidden=!v;
     this.model.root.visible=v&&!!this.latest;
   }
 
-  update(dt:number,_camera:Camera,f:Frame|undefined,actor:HaimaoEntity,focus:Target,d:number,speed:number) {
+  update(dt:number,camera:Camera,f:Frame|undefined,actor:HaimaoEntity,focus:Target,d:number,speed:number) {
     if(!this.attached) {
       this.scene.add(this.model.root);
       document.body.append(this.root);
@@ -74,31 +73,11 @@ export class HaimaoView {
     this.detail.dataset.slow=String(focus==='player' && speed<1);
     if(!f || !this.visible)return;
     this.model.update(f.pose,dt,this.adapter.groundY(actor.position));
-    if(f===this.latest)return;
     this.latest=f;
     const fx=renderManager.fxRuntime;
-    if(!fx)return;
-    const w=f.target===focus?f.warning:null;
-    if(w && (w.kind==='dash'||w.kind==='swordWave')) {
-      const start=this.adapter.world(w.from),end=this.adapter.world(w.to);
-      if(!this.warning?.active) this.warning=fx.spawn({kind:'beam',groupId:'sentinel-beam',start,end,
-        lifetime:.65,width:w.kind==='dash'?2:.65,originSize:.2,hitSize:.25});
-      else this.warning.setEndpoints(start,end);
-    } else { this.warning?.dispose(); this.warning=undefined; }
-    if(w && (w.kind==='jump'||w.kind==='bombThrow'||w.kind==='dash')) {
-      const at=this.adapter.world(w.to);
-      if(!this.marker?.active) this.marker=fx.spawn({kind:'studio',groupId:'bloom',...at,space:'ground',scale:1.55});
-      else this.marker.setPosition(at.x,at.y,at.z);
-    } else { this.marker?.dispose(); this.marker=undefined; }
-    for(const [id,shot] of this.shots) if(!f.projectiles.some(p=>p.id===id)) {
-      shot.dispose();
-      this.shots.delete(id);
-    }
-    for(const shot of f.projectiles) {
-      const at=this.adapter.world(shot),prev=this.shots.get(shot.id);
-      if(prev?.active)prev.setPosition(at.x,at.y,at.z);
-      else this.shots.set(shot.id,fx.spawn({kind:'studio',groupId:shot.kind==='bomb'?'bomber-embers':'lunar',
-        ...at, scale:shot.kind==='bomb'?.65:1.3,angle:Math.atan2(shot.vz,shot.vx)*180/Math.PI}));
+    if(fx) {
+      this.effects??=new HaimaoEffects(fx,this.adapter);
+      this.effects.update(camera,f,actor,focus,this.model.weaponTip());
     }
   }
 
@@ -107,20 +86,14 @@ export class HaimaoView {
   }
 
   event(s:CombatSignal) {
-    const fx=renderManager.fxRuntime;
-    if(!fx)return;
-    const at=this.adapter.world(s.at);
-    if(s.type==='hit') fx.spawn({kind:'studio',groupId:'field-hit-turret',...at,y:at.y+1,scale:.9});
-    else if(s.type==='reassemble') fx.spawn({kind:'studio',groupId:'bloom',...at,y:at.y+1.5,scale:2});
-    else if(s.type==='explode' && s.kind==='bombThrow') fx.spawn({kind:'explosion',...at,radius:s.radius/unit});
-    else fx.spawn({kind:'studio',groupId:s.kind==='swordWave'?'lunar':'field-fire-fireball',...at,scale:1});
+    if(this.visible)this.effects?.event(s);
+  }
+  defeat() {
+    if(this.visible)this.effects?.defeat();
   }
   dispose() {
     this.root.remove();
-    this.marker?.dispose();
-    this.warning?.dispose();
-    for(const shot of this.shots.values())shot.dispose();
-    this.shots.clear();
+    this.effects?.clear();
     this.model.dispose();
   }
 }

@@ -66,7 +66,13 @@ export interface Frame {
   /** 收招和等待重心稳定时也显示当前动作原因。 */
   stage: string;
   pose: Pose;
-  warning: { from: Point; to: Point; kind: 'dash' | 'jump' | 'swordWave' | 'bombThrow' } | null;
-  projectiles: (Point & {id: number; kind: 'swordWave' | 'bomb'; vx: number; vz: number})[];
+  /** 表现只读。蓄力进度和锁向由招式计算，半径沿用判定的物理米，跳跃只标落点。 */
+  warning: { from: Point; to: Point; progress: number; locked: boolean } & (
+    { kind:'jump' } | { kind:'dash' | 'swordWave' | 'bombThrow'; radius:number }
+  ) | null;
+  projectiles: (Point & {
+    id:number; kind:'swordWave' | 'bomb'; vx:number; vy:number; vz:number;
+    to:Point; radius:number; progress:number; target:Target;
+  })[];
   signals: CombatSignal[];
 }

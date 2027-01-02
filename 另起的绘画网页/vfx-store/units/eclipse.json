@@ -1,0 +1,26 @@
+{
+  "id": "eclipse",
+  "name": "黑日冕焰",
+  "kind": "eclipse",
+  "look": {
+    "color": "#ff481c",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.66,
+    "shape": 0.72,
+    "width": 0.74,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "glow": 0.83,
+    "shards": 0.74,
+    "fractal": 0.46,
+    "fractalScale": 0.38
+  },
+  "group": "unitgroup-eclipse"
+}

@@ -2,7 +2,7 @@
 // visitors.ts —— 访客名册（每名访客独立纹理 / 对话 / 体型）
 // ============================================================
 // 设计（2026-09-15 用户定）：
-//   · 每天落地时全部访客在舰船附近出现，走进舰内；
+//   · 每日自然访客名额随机 1～3，仅大地图房屋/城堡有 20% 生成概率；不登舰。
 //   · 身体 = 现成 GLB 模型（Quaternius "Cube Guy"，CC0，334KB）——
 //     人形访客共用同一模型（public/models/visitors/visitor_cubeguy.glb），
 //     模型自带 idle/walk/run 骨骼动画，贴图为 32×32 内嵌 Atlas（自包含，无外部依赖）。
@@ -142,6 +142,14 @@ export const VISITORS: VisitorDef[] = [
     dialogue: 'visitor_minshu',
     moveSpeed: 3.0,
     model: { ...VISITOR_MODEL, height: 3.2, dialogueFaceFrames: ['惊讶', '大笑'], dialogueFaceChance: .5 },
+  },
+  {
+    id: 'hange',
+    name: '寒哥',
+    assetUrl: '/characters/protagonist/寒哥.ftx3.gz',
+    dialogue: 'visitor_hange',
+    moveSpeed: 3.1,
+    model: { ...VISITOR_MODEL, height: 3.3 },
   },
   {
     id: 'puruiyinshua',

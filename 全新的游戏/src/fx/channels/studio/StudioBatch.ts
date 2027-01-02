@@ -1,21 +1,21 @@
 // Native game-Three adaptation of the frozen editor shader and batch buffer ABI.
 import * as THREE from 'three';
-import { BatchBuffers } from '../../studio-v6/preview/BatchBuffers';
+import { BatchBuffers } from '../../studio-v7/preview/BatchBuffers';
 import { runtimeVertexShader } from './studioRuntimeShader';
 import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
-import { fragmentShader } from '../../studio-v6/preview/studioShader';
-import { particleCount,segments,ringRadialSegments,activeAt } from '../../studio-v6/budget';
-import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v6/presets';
-import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v6/runtime/beam';
-import { isMagicKind,MAGIC_ID } from '../../studio-v6/runtime/magic';
-import { particleVariant } from '../../studio-v6/runtime/particleRandom';
-import { FORM_ID,isParticle } from '../../studio-v6/runtime/forms';
-import { FRACTAL_SCALE } from '../../studio-v6/runtime/fractal';
-import { WARP_MODES,DEFAULT_WARP } from '../../studio-v6/runtime/warpModes';
+import { fragmentShader } from '../../studio-v7/preview/studioShader';
+import { particleCount,segments,ringRadialSegments,activeAt } from '../../studio-v7/budget';
+import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v7/presets';
+import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v7/runtime/beam';
+import { isMagicKind,MAGIC_ID } from '../../studio-v7/runtime/magic';
+import { particleVariant } from '../../studio-v7/runtime/particleRandom';
+import { FORM_ID,isParticle } from '../../studio-v7/runtime/forms';
+import { FRACTAL_SCALE } from '../../studio-v7/runtime/fractal';
+import { WARP_MODES,DEFAULT_WARP } from '../../studio-v7/runtime/warpModes';
 import type {StudioBeamLayout} from './StudioBeamLayout';
 
 const KIND:Record<PresetId,number>={...FORM_ID,ribbon:0,ring:1,spark:2,smoke:3,decal:4,sheet:5,outline:6,flame:7,
-  'beam-emitter':8,'beam-core':8,'beam-flow':8,'beam-impact':8,'magic-core':9,'magic-trail':9,'volume-flame':10,'dawn-burst':11};
+  'beam-emitter':8,'beam-core':8,'beam-flow':8,'beam-impact':8,'magic-core':9,'magic-trail':9,'volume-flame':10,'dawn-burst':11,eclipse:22};
 export type CloudUniforms={uCur:{value:THREE.Texture|null};uPrev:{value:THREE.Texture|null};uBlend:{value:number};uCloud:{value:boolean}};
 export class StudioBatch {
   readonly buffers=new BatchBuffers();

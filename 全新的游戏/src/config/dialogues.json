@@ -222,6 +222,16 @@
         }
       }
     },
+    "visitor_hange": {
+      "speaker": "寒哥",
+      "portrait": "/characters/protagonist/寒哥.ftx3.gz",
+      "start": "n1",
+      "nodes": {
+        "n1": { "text": "哟，路过就来看看。今天还顺利吗？", "next": "n2" },
+        "n2": { "text": "别只顾着往前跑，记得回舰船休整。", "next": "n3" },
+        "n3": { "text": "那就下次见了。", "end": true }
+      }
+    },
     "visitor_minshu": {
       "speaker": "岷叔",
       "portrait": "/characters/protagonist/岷叔.ftx3.gz",

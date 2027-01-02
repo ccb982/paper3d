@@ -21,6 +21,7 @@ vec2 grainCoordinates(vec2 uv,vec2 p,float t,float a){
   if(uKind==16)return vec2(p.x+.18*sin(p.y*4.-6.*t),p.y-1.37*t);
   if(uKind==17)return p*(1.+.37*dot(p,p));
   if(uKind==18)return p*vec2(1.36,.89);
+  if(uKind==22)return turn(.13*a-.4*length(p))*p;
   return p*.5;
 }
 `

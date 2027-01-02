@@ -5,7 +5,7 @@ import {worldVertexShader,worldFragmentShader} from './studioWorldShader';
 import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
 import type {CloudUniforms,StudioBatch} from './StudioBatch';
 import type {StudioBeamLayout} from './StudioBeamLayout';
-import {BEAM_ID} from '../../studio-v6/runtime/beam';
+import {BEAM_ID} from '../../studio-v7/runtime/beam';
 const CAP=256;
 const attrs=['aPose','aColor','aStyle','aTime','aPowerWarp','aRig','aRig2'] as const;
 type Source={batch:StudioBatch;group:THREE.Group;clock:number;seed:number;beam?:StudioBeamLayout};

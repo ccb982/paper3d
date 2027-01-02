@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import {FxRuntime} from './src/fx';
 import {FieldEffects,materialFx,equipFx,consumableFx,deployFx,dawnBurstScale} from './src/services/fx/FieldEffects';
 import {FxFrame} from './src/fx/runtime/FxFrame';
-import current from './src/fx/studio-v6/catalog.json';
+import current from './src/fx/studio-v7/catalog.json';
 import {ItemManager} from './src/systems/inventory/ItemManager';
 import legacy from './src/fx/studio-v1/catalog.json';
 import {createNewSession} from './src/core/Session';

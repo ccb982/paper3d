@@ -1,20 +1,21 @@
 // Versioned data catalog. Never accepts a newer renderer ABI or silently drops tracks.
-import catalog from '../../studio-v6/catalog.json';
-import lock from '../../studio-v6/abi-lock.json';
+import catalog from '../../studio-v7/catalog.json';
+import lock from '../../studio-v7/abi-lock.json';
+import curtainLegacyLock from '../../studio-v6/abi-lock.json';
 import volumeLegacyLock from '../../studio-v5/abi-lock.json';
 import fieldLegacyLock from '../../studio-v4/abi-lock.json';
 import grainLegacyLock from '../../studio-v3/abi-lock.json';
 import dawnLock from '../../studio-v2/abi-lock.json';
 import legacyLock from '../../studio-v1/abi-lock.json';
-import {forms,isForm} from '../../studio-v6/runtime/forms';
-import { parseProject, resolve, type Resolved } from '../../studio-v6/presets';
-import { planBudget, activeAt, type Plan, type Cost } from '../../studio-v6/budget';
+import {forms,isForm} from '../../studio-v7/runtime/forms';
+import { parseProject, resolve, type Resolved } from '../../studio-v7/presets';
+import { planBudget, activeAt, type Plan, type Cost } from '../../studio-v7/budget';
 import { readZip,fnv1a32 } from '../../../vendor/player/core/bundle';
 import {groupRadius} from './visibility';
 
 export type StudioGroup = { id:string; name:string; rows:Resolved[]; duration:number; radius:number; mobile:Plan; full:Plan };
-export const STUDIO_FEATURES = ['procedural-groups','shared-cloud','instanced-particles','volume-fire','dawn-burst','field-forms','material-fbm','shared-cloud-grain','field-ring','field-volume'] as const;
-const supportedKinds = new Set(['ribbon','ring','spark','smoke','decal','flame','volume-flame','beam-emitter','beam-core','beam-flow','beam-impact','magic-core','magic-trail','dawn-burst',...forms]);
+export const STUDIO_FEATURES = ['procedural-groups','shared-cloud','instanced-particles','volume-fire','dawn-burst','field-forms','material-fbm','shared-cloud-grain','field-ring','field-volume','eclipse'] as const;
+const supportedKinds = new Set(['ribbon','ring','spark','smoke','decal','flame','volume-flame','beam-emitter','beam-core','beam-flow','beam-impact','magic-core','magic-trail','dawn-burst','eclipse',...forms]);
 const resources={textureBytes:()=>null,stencilCost:()=>null};
 type ScheduledPlan=Plan&{fxSchedule?:{at:number;cost:Cost}[]};
 function compileSchedule(plan:Plan,rows:Resolved[]){
@@ -35,7 +36,7 @@ export function studioFrameCost(plan:Plan,time:number){
 }
 export function readStudioCatalog(input:unknown):Map<string,StudioGroup> {
   const p=input as typeof catalog;
-  const abi=[legacyLock,dawnLock,grainLegacyLock,fieldLegacyLock,volumeLegacyLock,lock].find(a=>a.runtimeAbi===p?.manifest?.runtimeAbi);
+  const abi=[legacyLock,dawnLock,grainLegacyLock,fieldLegacyLock,volumeLegacyLock,curtainLegacyLock,lock].find(a=>a.runtimeAbi===p?.manifest?.runtimeAbi);
   if(!p?.manifest || p.manifest.type!=='studio-vfx' || p.manifest.formatVersion!==1
       || !abi || p.manifest.coreHash!==abi.coreHash
       || !Array.isArray(p.manifest.requiredFeatures)
@@ -45,6 +46,7 @@ export function readStudioCatalog(input:unknown):Map<string,StudioGroup> {
       || (abi.runtimeAbi>=4&&p.manifest.requiredFeatures.includes('material-fbm'))
       || (abi.runtimeAbi<5&&p.manifest.requiredFeatures.includes('field-ring'))
       || (abi.runtimeAbi<6&&p.manifest.requiredFeatures.includes('field-volume'))
+      || (abi.runtimeAbi<7&&p.manifest.requiredFeatures.includes('eclipse'))
       || p.manifest.requiredFeatures.some(f=>!(STUDIO_FEATURES as readonly string[]).includes(f)))
     throw new Error('[fx] incompatible studio package');
   if(!/^[a-f0-9]{64}$/.test(p.manifest.revision))throw new Error('[fx] invalid package revision');
@@ -59,6 +61,8 @@ export function readStudioCatalog(input:unknown):Map<string,StudioGroup> {
   const hasVolume=(look:{ringMotion?:string;fieldHeight?:number})=>look.ringMotion==='field-volume'||look.fieldHeight!==undefined;
   if(!p.manifest.requiredFeatures.includes('field-volume')&&(project.units.some(u=>hasVolume(u.look))||project.groups.some(g=>g.tracks.some(t=>hasVolume(t.overrides)))))
     throw new Error('[fx] undeclared field-volume feature');
+  if(!p.manifest.requiredFeatures.includes('eclipse')&&project.units.some(u=>u.kind==='eclipse'))
+    throw new Error('[fx] undeclared eclipse feature');
   const grainFeature=abi.runtimeAbi>=4?'shared-cloud-grain':'material-fbm';
   if(!p.manifest.requiredFeatures.includes(grainFeature)){
     const hasGrain=(look:{fractal?:number;fractalScale?:number})=>look.fractal!==undefined||look.fractalScale!==undefined;

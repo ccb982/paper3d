@@ -7,6 +7,7 @@ import { CLOUD_MATERIAL_GLSL } from '../runtime/cloudMaterialGlsl'
 import { SPARK_VERTEX_GLSL, SPARK_FRAGMENT_GLSL } from '../runtime/sparkGlsl'
 import { VOLUME_FIRE_GLSL } from '../runtime/volumeFire'
 import { DAWN_BURST_GLSL } from '../runtime/dawnBurst'
+import { ECLIPSE_GLSL } from '../runtime/eclipse'
 import { FORM_VERTEX_GLSL, FORM_FRAGMENT_GLSL } from '../runtime/formsGlsl'
 import { CLOUD_GRAIN_COORDS_GLSL } from '../runtime/fractal'
 
@@ -49,6 +50,7 @@ import { CLOUD_GRAIN_COORDS_GLSL } from '../runtime/fractal'
  *    uKind=10 volume-flame：实时三维密度积分、温度分层和云纹扰动；烟/余烬独立复用。
  *    uKind=11 dawn-burst：闪爆、黑棘、气浪、双弧与余烬在同一次绘制内合成。
  *    uKind=12..18：电弧、喷流、冰晶、水冠、风道、蜂巢和地裂。19..21 复用粒子池，分别生成崩片、花瓣和液珠。
+ *    uKind=22 eclipse：按真实秒数推进日冕和碎片，归一化时序仅控制显隐。
  *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、除手绘贴片外无外部贴图也能成立、
  *    多实例通过 gl_InstanceID + 种子错开，且不读其他单体专属的常量。
  *
@@ -314,6 +316,8 @@ void main() {
   }else if(uKind==11){
     // The outer envelope is static. The front and debris move inside it.
     q=p*(.6+.65*shape);
+  }else if(uKind==22){
+    vPhase.y=max(0.,uClock-aTime.x);
   }else if(uKind>=12){
     q=formVertex(p,t,shape,w,seed,uFtx?float(gl_InstanceID % uParticles):aRig.w);
   }
@@ -380,6 +384,7 @@ ${CLOUD_MATERIAL_GLSL}
 ${SPARK_FRAGMENT_GLSL}
 ${VOLUME_FIRE_GLSL}
 ${DAWN_BURST_GLSL}
+${ECLIPSE_GLSL}
 ${FORM_FRAGMENT_GLSL}
 ${CLOUD_GRAIN_COORDS_GLSL}
 float density(vec2 p){
@@ -508,6 +513,10 @@ void main(){
     }
     vec3 tint=mix(ink,vec3(1.),.14+.25*material);
     gl_FragColor=vec4(tint*vPower,clamp(alphaField,0.,1.));
+    return;
+  }
+  if(uKind==22){
+    gl_FragColor=eclipse(p,t,a,shape,w,fract(seed+uMaterialSeed),ink,noise,mask*vColor.a);
     return;
   }
   if(uKind>=12){

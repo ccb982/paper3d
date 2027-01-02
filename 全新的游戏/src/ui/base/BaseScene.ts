@@ -247,6 +247,10 @@ export class BaseScene {
     /** 当前状态剩余时间（走→驻足 / 驻足→起步） */
     timer: number;
   }[] = [];
+  /** 用当前镜头的同一视锥记录实际进入画面的访客。 */
+  visibleEventBodyIds(isVisible:(x:number,y:number,z:number,r:number)=>boolean):string[]{
+    return this.eventBodies.filter(b=>b.id&&isVisible(b.x,b.height*.5,b.z,b.height*.55)).map(b=>b.id!);
+  }
   /** ★ NPC 立绘异步装载令牌（防过期加载回写） */
   private npcLoadToken = 0;
   private promptEl: HTMLDivElement|HTMLButtonElement;

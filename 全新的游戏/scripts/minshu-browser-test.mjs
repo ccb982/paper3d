@@ -16,7 +16,7 @@ try {
  await page.waitForFunction(()=>!!window.__ppMode?.()?.baseScene,{timeout:120000});
  await page.evaluate(()=>window.__ppEnterWorld());
  await page.waitForFunction(()=>!!window.__ppMode?.()?.visitorManager&&!!window.__ppMode?.()?.relay,{timeout:120000});
- await page.evaluate(()=>{const m=window.__ppMode(); m.takeoff=false;m.landing=null;m.camBlend=null;m.finishDock();m.visitorManager.beginDay(m.curDay);});
+ await page.evaluate(async()=>{const m=window.__ppMode(); m.takeoff=false;m.landing=null;m.camBlend=null;m.finishDock();m.visitorManager.beginDay(m.curDay);await m.visitorManager.spawnDebug('minshu',()=>({x:m.player.position.x+2.5,y:m.player.position.y,z:m.player.position.z,interior:false}));});
  await page.waitForFunction(()=>window.__ppMode().visitorManager.visitors.some(v=>v.def.id==='minshu'&&v.bodyRenderer.expressionUv),{timeout:60000});
  const outside=await page.evaluate(()=>{
   const m=window.__ppMode(),v=m.visitorManager.visitors.find(v=>v.def.id==='minshu'),b=v.bodyRenderer,uv=b.expressionUv,tex=b.faceTex;

@@ -48,5 +48,5 @@ export function houseCell(h:HousePlan,x:number,z:number):Cell|undefined{
   const edge=a===h.halfX||b===h.halfZ;
   const door=h.door===0?dx===h.halfX&&dz===0:h.door===1?dx===-h.halfX&&dz===0:h.door===2?dz===h.halfZ&&dx===0:dz===-h.halfZ&&dx===0;
   if(edge&&!door)return {height:h.roof,surface:'castleBrick'};
-  return {height:h.y,surface:'timber',cap:h.roof,ceiling:h.y+3.2,roofMaterial:'brick',...(!edge?{chest:1}:{})};
+  return {height:h.y,surface:'timber',cap:h.roof,ceiling:h.y+3.2,roofMaterial:'brick',npcRoom:dx===0&&dz===0,...(!edge?{chest:1}:{})};
 }

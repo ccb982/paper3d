@@ -779,6 +779,8 @@ async function boot() {
   developerUi=createDeveloperPanel({
     canOpen:()=>currentMode instanceof BaseMode||currentMode instanceof WorldMode ? currentMode.canOpenDeveloper():false,
     grant:(kind,id,count)=>currentMode instanceof BaseMode||currentMode instanceof WorldMode?currentMode.developerGrant(kind,id,count):{ok:false,message:'游戏尚未就绪'},
+    canNpc:()=>currentMode instanceof WorldMode&&currentMode.canDeveloperNpc(),
+    spawnNpc:id=>currentMode instanceof WorldMode?currentMode.developerSpawnNpc(id):Promise.resolve({ok:false,message:'请先出击落地或进入舰内'}),
     canDisaster:()=>currentMode instanceof WorldMode&&currentMode.canDeveloperDisaster(),
     disaster:kind=>currentMode instanceof WorldMode?currentMode.developerDisaster(kind):{ok:false,message:'请先出击落地'},
     canBoss:()=>!enteringWorld && !!currentSession && (currentMode instanceof BaseMode ||

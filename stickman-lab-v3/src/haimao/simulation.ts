@@ -455,16 +455,23 @@ export function createHaimao(initial: Request) {
     const from = {...center(), y:support.y + .08};
     if (dash?.motion.warning.locked) {
       const m = dash.motion;
-      return {kind:'dash',from,to:{...from,x:m.x + m.warning.distance*Math.cos(m.yaw),z:m.z - m.warning.distance*Math.sin(m.yaw)}};
+      const w=m.warning;
+      return {kind:'dash',from,to:{...from,x:m.x+w.distance*Math.cos(m.yaw),z:m.z-w.distance*Math.sin(m.yaw)},
+        progress:w.progress,locked:w.locked,radius:ATTACK_SPECS.dashImpact.areaRadius};
     }
-    if (jump && jump.phase !== 'settle') return {kind:'jump',from,to:jump.action.to};
+    if (jump && jump.phase !== 'settle' && jump.phase !== 'land') {
+      return {kind:'jump',from,to:jump.action.to,locked:true,
+        progress:Math.min(1,jump.elapsed/(jump.timing.windup+jump.timing.air))};
+    }
     const a = combat.active;
     if (a && a.targetId === target.id && !a.released && (a.kind === 'swordWave' || a.kind === 'bombThrow')) {
       const to = pointAt(terrain,a.aim.x,a.aim.z);
       to.y=terrain.heightAtFor(to.x,to.z,target.y);
       if(a.kind==='swordWave')to.y=Math.max(to.y,target.y)+target.height!*.52;
       else to.y+=.16*director.cfg.projectileScale;
-      return {kind:a.kind,from:attacks.getHand(a.kind === 'swordWave' ? 'knife' : 'bomb'),to};
+      return {kind:a.kind,from:attacks.getHand(a.kind === 'swordWave' ? 'knife' : 'bomb'),to,
+        progress:a.t/a.spec.windup,locked:a.spec.windup-a.t<director.cfg.aimLockTime,
+        radius:(a.spec.bombRadius??a.spec.areaRadius)*director.cfg.projectileScale};
     }
     return null;
   }
@@ -511,7 +518,10 @@ export function createHaimao(initial: Request) {
         pose:readPose(sim,center(),yaw(),support.y,held,summon,dash,recovery),
         warning:warning(),
         projectiles:arena.projectiles.map(p => ({
-          id:p.id,kind:p.kind,x:p.x,y:p.y,z:p.z,vx:(p.tx-p.sx)/p.duration,vz:(p.tz-p.sz)/p.duration
+          id:p.id,kind:p.kind,x:p.x,y:p.y,z:p.z,vx:(p.tx-p.sx)/p.duration,vz:(p.tz-p.sz)/p.duration,
+          vy:(p.ty-p.sy+4*p.arcHeight*(1-2*p.t/p.duration))/p.duration,
+          to:{x:p.tx,y:p.ty,z:p.tz},radius:p.areaRadius,progress:p.t/p.duration,
+          target:p.target?targetName(p.target.id):targetName(target.id)
         })),
         signals:events
       };

@@ -1,4 +1,5 @@
 import { createButton } from './Button';
+import { VISITORS } from '../../config/visitors';
 import {listSpaces,getSpace} from '../../minigames/spaces';
 import { developerEnabled, developerOptions, isDeveloperPanelOpen, setDeveloperEnabled, setDeveloperPanelOpen, type DeveloperKind, type DeveloperBoss, type DeveloperDisaster, type DeveloperResult } from '../../services/debug/DeveloperCommands';
 
@@ -7,6 +8,8 @@ interface DeveloperDeps {
   grant:(kind:DeveloperKind,id:string,count:number)=>DeveloperResult;
   disaster:(kind:DeveloperDisaster)=>DeveloperResult;
   canDisaster:()=>boolean;
+  canNpc:()=>boolean;
+  spawnNpc:(id:string)=>Promise<DeveloperResult>;
   canBoss:()=>boolean;
   enterBoss:(boss:DeveloperBoss)=>DeveloperResult;
   canSpace:()=>boolean;
@@ -57,6 +60,22 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
   priestess.id='developer-boss-priestess';haimao.id='developer-boss-haimao';
   bossRow.append(priestess,haimao);
   const bossHint=document.createElement('small');bossHint.style.lineHeight='1.5';
+  const npcHeading=document.createElement('strong');npcHeading.textContent='NPC 调试';
+  const npcRow=document.createElement('div');npcRow.style.cssText='display:grid;grid-template-columns:1fr auto;gap:8px';
+  const npc=document.createElement('select');npc.id='developer-npc';npc.setAttribute('aria-label','选择 NPC');npc.style.cssText=entry.style.cssText;
+  for(const v of VISITORS)npc.add(new Option(v.name+' · '+v.id,v.id));
+  let spawningNpc=false;
+  const spawnNpc=createButton({label:'生成 NPC',style:'secondary',onClick:()=>{void spawnSelectedNpc();}});
+  spawnNpc.id='developer-spawn-npc';npcRow.append(npc,spawnNpc);
+  const npcHint=document.createElement('small');npcHint.textContent='落地：召唤到玩家附近驻足。舰内：直接登舰。重复召唤同一 NPC 不产生副本。';
+  async function spawnSelectedNpc(){
+    if(spawningNpc||!deps.canNpc())return;
+    spawningNpc=true;spawnNpc.disabled=true;npc.disabled=true;
+    report({ok:true,message:'正在加载 NPC…'});
+    try{report(await deps.spawnNpc(npc.value));}
+    catch(e){report({ok:false,message:'NPC 生成失败'});}
+    finally{spawningNpc=false;spawnNpc.disabled=npc.disabled=!deps.canNpc();}
+  }
   const spaceHeading=document.createElement('strong');spaceHeading.textContent='战场子空间';
   const spaceRow=document.createElement('div');spaceRow.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
   const spaceButtons=listSpaces().map(id=>{
@@ -70,7 +89,7 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
   const footer=document.createElement('div');footer.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap';
   const modeState=document.createElement('small');modeState.textContent='开发者模式已开启 · 返回游戏不影响下次打开';modeState.style.color='#285a3a';
   footer.append(modeState,returnButton);
-  card.append(header,hint,grid,bossHeading,bossRow,bossHint,heading,row,weatherHint,spaceHeading,spaceRow,spaceHint,status,footer);mask.append(card);
+  card.append(header,hint,grid,bossHeading,bossRow,bossHint,heading,row,weatherHint,npcHeading,npcRow,npcHint,spaceHeading,spaceRow,spaceHint,status,footer);mask.append(card);
   document.body.append(launcher,mask);
   function report(r:DeveloperResult){status.textContent=r.message;status.style.color=r.ok?'#285a3a':'#b52e31';}
   function enterBoss(boss:DeveloperBoss) {
@@ -97,6 +116,7 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
     if(!available||!developerEnabled()||!deps.canOpen()||isDeveloperPanelOpen())return;
     setDeveloperPanelOpen(true);mask.style.display='grid';status.textContent='';
     meteor.disabled=blizzard.disabled=stop.disabled=!deps.canDisaster();
+    spawnNpc.disabled=npc.disabled=spawningNpc||!deps.canNpc();
     for(const button of spaceButtons)button.disabled=!deps.canSpace();
     priestess.disabled=haimao.disabled=!deps.canBoss();
     bossHint.textContent=haimao.disabled?'当前无法切换首领。请先结束战斗、转场或子空间。'

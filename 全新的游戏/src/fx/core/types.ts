@@ -37,7 +37,7 @@ export interface FxPickupGlowSpec {
 export interface FxBeamSpec {
   readonly kind: 'beam';
   /** Optional released visual preset; omitted keeps the existing drone presentation. */
-  readonly groupId?: 'drone-beam'|'sentinel-beam'|'morton-magic-beam';
+  readonly groupId?: 'drone-beam'|'sentinel-beam'|'morton-magic-beam'|'haimao-sight';
   readonly start: FxPoint;
   readonly end: FxPoint;
   /** 生命时长（秒，默认 0.55） */
@@ -103,4 +103,6 @@ export interface FxBeamHandle extends FxHandle {
   readonly active: boolean;
   /** 刷新两端（起点 = 施法者，终点 = 受击点/目标当前位置） */
   setEndpoints(start: FxPoint, end: FxPoint): void;
+  /** 用外部动作进度接管时间轴，调用者需在动作结束时 dispose。 */
+  setProgress?(progress:number):void;
 }

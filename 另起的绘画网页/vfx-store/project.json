@@ -108,6 +108,11 @@
       "id": "unitgroup-bubbles",
       "name": "浮光液珠",
       "kind": "bubbles"
+    },
+    {
+      "id": "unitgroup-eclipse",
+      "name": "黑日冕焰",
+      "kind": "eclipse"
     }
   ],
   "unitIds": [
@@ -138,7 +143,8 @@
     "petals",
     "bubbles",
     "disaster-entry-fire",
-    "fire-cloud-smoke"
+    "fire-cloud-smoke",
+    "eclipse"
   ],
   "groups": [
     {
@@ -3625,6 +3631,1020 @@
             "opacity": 0.72,
             "cloud": 0.86,
             "fractal": 0.55
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-eclipse",
+      "name": "海猫 · 黑日当空",
+      "tracks": [
+        {
+          "id": "haimao-eclipse-eclipse-1",
+          "unit": "eclipse",
+          "start": 0,
+          "life": 4,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "haimao-eclipse-spark-2",
+          "unit": "spark",
+          "start": 0,
+          "life": 3.1,
+          "scale": 0.84,
+          "angle": 0,
+          "x": 0,
+          "y": -0.99,
+          "muted": false,
+          "overrides": {
+            "particleMotion": "ember",
+            "color": "#ffba57",
+            "power": 1.45,
+            "shape": 0.89,
+            "width": 0.26,
+            "count": 36,
+            "opacity": 0.84
+          }
+        },
+        {
+          "id": "haimao-eclipse-spark-3",
+          "unit": "spark",
+          "start": 0,
+          "life": 2.6,
+          "scale": 0.94,
+          "angle": 0,
+          "x": 0,
+          "y": -1.14,
+          "muted": false,
+          "overrides": {
+            "particleMotion": "ember",
+            "color": "#ff4317",
+            "power": 1.25,
+            "shape": 0.99,
+            "width": 0.21,
+            "count": 36,
+            "opacity": 0.85
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-descent",
+      "name": "海猫 · 降临 · 天裂",
+      "tracks": [
+        {
+          "id": "haimao-descent-arc-1",
+          "unit": "arc",
+          "start": 0.04,
+          "life": 0.65,
+          "scale": 1.04,
+          "angle": 154,
+          "x": -0.33,
+          "y": 0.65,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0.56,
+            "width": 0.83,
+            "fractal": 0.28
+          }
+        },
+        {
+          "id": "haimao-descent-arc-2",
+          "unit": "arc",
+          "start": 0.1,
+          "life": 0.59,
+          "scale": 1.05,
+          "angle": -155,
+          "x": 0.32,
+          "y": 0.62,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "shape": 0.71,
+            "width": 0.86
+          }
+        },
+        {
+          "id": "haimao-descent-shock-jet-3",
+          "unit": "shock-jet",
+          "start": 0.16,
+          "life": 0.67,
+          "scale": 0.96,
+          "angle": 23,
+          "x": -0.18,
+          "y": -0.51,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "shape": 0.95,
+            "width": 0.58,
+            "opacity": 0.92,
+            "fractal": 0.28
+          }
+        },
+        {
+          "id": "haimao-descent-shock-jet-4",
+          "unit": "shock-jet",
+          "start": 0.15,
+          "life": 0.79,
+          "scale": 1.01,
+          "angle": -24,
+          "x": 0.19,
+          "y": -0.51,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0.84,
+            "width": 0.38,
+            "opacity": 0.83,
+            "fractal": 0.26
+          }
+        },
+        {
+          "id": "haimao-descent-spark-5",
+          "unit": "spark",
+          "start": 0.16,
+          "life": 1.58,
+          "scale": 0.83,
+          "angle": 0,
+          "x": 0,
+          "y": -0.46,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0.51,
+            "width": 0.38,
+            "count": 46,
+            "power": 1.25
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-rift",
+      "name": "海猫 · 震地 · 裂痕",
+      "tracks": [
+        {
+          "id": "haimao-rift-fault-1",
+          "unit": "fault",
+          "start": 0,
+          "life": 1.82,
+          "scale": 1.05,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff6023",
+            "width": 0.59,
+            "shape": 1,
+            "fractal": 0.45
+          }
+        },
+        {
+          "id": "haimao-rift-ring-2",
+          "unit": "ring",
+          "start": 0,
+          "life": 0.78,
+          "scale": 1.07,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "width": 0.6,
+            "shape": 1,
+            "opacity": 0.91,
+            "fractal": 0.35
+          }
+        },
+        {
+          "id": "haimao-rift-ring-3",
+          "unit": "ring",
+          "start": 0.09,
+          "life": 0.51,
+          "scale": 0.87,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#fff2c4",
+            "width": 0.16,
+            "shape": 1,
+            "opacity": 0.86,
+            "cloud": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-quake",
+      "name": "海猫 · 重踏 · 碎岩",
+      "tracks": [
+        {
+          "id": "haimao-quake-smoke-1",
+          "unit": "smoke",
+          "start": 0,
+          "life": 1.12,
+          "scale": 0.78,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#9a6659",
+            "width": 0.36,
+            "smokeRise": 0.48,
+            "smokeDensity": 1.07,
+            "count": 7,
+            "opacity": 0.67,
+            "cloud": 0.91
+          }
+        },
+        {
+          "id": "haimao-quake-chips-2",
+          "unit": "chips",
+          "start": 0,
+          "life": 0.87,
+          "scale": 0.94,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#67283a",
+            "width": 0.27,
+            "count": 17,
+            "shape": 1,
+            "fractal": 0.4
+          }
+        },
+        {
+          "id": "haimao-quake-spark-3",
+          "unit": "spark",
+          "start": 0.01,
+          "life": 0.72,
+          "scale": 0.91,
+          "angle": 0,
+          "x": 0,
+          "y": 0.02,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "width": 0.41,
+            "count": 28,
+            "shape": 0.66,
+            "opacity": 0.86
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-lock",
+      "name": "海猫 · 落点 · 赤潮",
+      "tracks": [
+        {
+          "id": "haimao-lock-ring-1",
+          "unit": "ring",
+          "start": 0,
+          "life": 1.22,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff2c0a",
+            "ringMotion": "field-volume",
+            "fieldHeight": 0.24,
+            "shape": 1,
+            "width": 0.49,
+            "power": 1.46,
+            "opacity": 1,
+            "cloud": 0.57
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-sight",
+      "name": "海猫 · 锁向 · 灼线",
+      "tracks": [
+        {
+          "id": "haimao-sight-beam-emitter-1",
+          "unit": "beam-emitter",
+          "start": 0,
+          "life": 1,
+          "scale": 0.86,
+          "angle": 0,
+          "x": -0.79,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "width": 0.45,
+            "glow": 0.6,
+            "opacity": 0.86
+          }
+        },
+        {
+          "id": "haimao-sight-beam-core-2",
+          "unit": "beam-core",
+          "start": 0,
+          "life": 1,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff2814",
+            "beamLength": 1.58,
+            "width": 0.46,
+            "glow": 0.68,
+            "opacity": 0.43
+          }
+        },
+        {
+          "id": "haimao-sight-beam-flow-3",
+          "unit": "beam-flow",
+          "start": 0,
+          "life": 1,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "beamLength": 1.58,
+            "width": 0.86,
+            "glow": 0.68,
+            "opacity": 0.61
+          }
+        },
+        {
+          "id": "haimao-sight-beam-impact-4",
+          "unit": "beam-impact",
+          "start": 0,
+          "life": 1,
+          "scale": 1,
+          "angle": 0,
+          "x": 0.79,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "width": 0.54,
+            "opacity": 0.79
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-focus",
+      "name": "海猫 · 蓄势 · 熔核",
+      "tracks": [
+        {
+          "id": "haimao-focus-eclipse-1",
+          "unit": "eclipse",
+          "start": 0,
+          "life": 1.8,
+          "scale": 0.69,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff6417",
+            "shape": 0.44,
+            "shards": 0.87,
+            "width": 0.96,
+            "power": 1.65
+          }
+        },
+        {
+          "id": "haimao-focus-ring-2",
+          "unit": "ring",
+          "start": 0,
+          "life": 0.82,
+          "scale": 0.64,
+          "angle": 27,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "ringMotion": "field",
+            "width": 0.02,
+            "shape": 0.24,
+            "opacity": 0.94
+          }
+        },
+        {
+          "id": "haimao-focus-spark-3",
+          "unit": "spark",
+          "start": 0,
+          "life": 1.16,
+          "scale": 0.86,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "width": 0.38,
+            "shape": 1,
+            "count": 27,
+            "opacity": 0.91
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-swing",
+      "name": "海猫 · 挥刀 · 断空",
+      "tracks": [
+        {
+          "id": "haimao-swing-ribbon-1",
+          "unit": "ribbon",
+          "start": 0,
+          "life": 0.47,
+          "scale": 1.09,
+          "angle": -16,
+          "x": 0,
+          "y": -0.03,
+          "muted": false,
+          "overrides": {
+            "color": "#7d0619",
+            "shape": 0.65,
+            "width": 1,
+            "blend": "normal",
+            "cloud": 0.81,
+            "fractal": 0.55,
+            "warp": 0.08
+          }
+        },
+        {
+          "id": "haimao-swing-ribbon-2",
+          "unit": "ribbon",
+          "start": 0.01,
+          "life": 0.38,
+          "scale": 1.04,
+          "angle": -16,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "shape": 0.66,
+            "width": 0.44,
+            "power": 1.27,
+            "warp": 0
+          }
+        },
+        {
+          "id": "haimao-swing-ribbon-3",
+          "unit": "ribbon",
+          "start": 0.053,
+          "life": 0.49,
+          "scale": 0.88,
+          "angle": -11,
+          "x": 0,
+          "y": -0.14,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0.68,
+            "width": 0.19,
+            "warp": 0
+          }
+        },
+        {
+          "id": "haimao-swing-spark-4",
+          "unit": "spark",
+          "start": 0.04,
+          "life": 0.58,
+          "scale": 0.73,
+          "angle": -41,
+          "x": 0,
+          "y": -0.05,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "width": 0.24,
+            "shape": 0.77,
+            "count": 21
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-wave",
+      "name": "海猫 · 剑气 · 赤弦",
+      "tracks": [
+        {
+          "id": "haimao-wave-ribbon-1",
+          "unit": "ribbon",
+          "start": 0,
+          "life": 1.32,
+          "scale": 1.04,
+          "angle": 0,
+          "x": 0,
+          "y": -0.21,
+          "muted": false,
+          "overrides": {
+            "color": "#840d23",
+            "shape": 0.5,
+            "width": 0.98,
+            "blend": "normal",
+            "fractal": 0.4,
+            "cloud": 0.87,
+            "warp": 0.04
+          }
+        },
+        {
+          "id": "haimao-wave-ribbon-2",
+          "unit": "ribbon",
+          "start": 0,
+          "life": 1.32,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": -0.19,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "shape": 0.51,
+            "width": 0.56,
+            "cloud": 0.69,
+            "warp": 0,
+            "power": 1.55
+          }
+        },
+        {
+          "id": "haimao-wave-ribbon-3",
+          "unit": "ribbon",
+          "start": 0,
+          "life": 1.32,
+          "scale": 0.88,
+          "angle": 0,
+          "x": 0,
+          "y": -0.17,
+          "muted": false,
+          "overrides": {
+            "color": "#fff2c4",
+            "shape": 0.55,
+            "width": 0.14,
+            "warp": 0
+          }
+        },
+        {
+          "id": "haimao-wave-spark-4",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.81,
+          "scale": 0.65,
+          "angle": 180,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "count": 19,
+            "width": 0.28,
+            "shape": 0.57,
+            "opacity": 0.86
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-bomb",
+      "name": "海猫 · 投弹 · 坠日",
+      "tracks": [
+        {
+          "id": "haimao-bomb-eclipse-1",
+          "unit": "eclipse",
+          "start": 0,
+          "life": 1.74,
+          "scale": 1.08,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff5015",
+            "shape": 0.66,
+            "width": 0.92,
+            "power": 1.45,
+            "glow": 1
+          }
+        },
+        {
+          "id": "haimao-bomb-spark-2",
+          "unit": "spark",
+          "start": 0,
+          "life": 1.11,
+          "scale": 0.93,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "power": 1.22,
+            "count": 24,
+            "width": 0.44,
+            "shape": 0.99
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-wake",
+      "name": "海猫 · 破风 · 焰尾",
+      "tracks": [
+        {
+          "id": "haimao-wake-magic-trail-1",
+          "unit": "magic-trail",
+          "start": 0,
+          "life": 0.71,
+          "scale": 1.06,
+          "angle": 0,
+          "x": 0.51,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#e51329",
+            "shape": 0,
+            "width": 0.97,
+            "cloud": 0.92,
+            "glow": 0.86,
+            "fractal": 0.64,
+            "opacity": 0.77
+          }
+        },
+        {
+          "id": "haimao-wake-magic-trail-2",
+          "unit": "magic-trail",
+          "start": 0,
+          "life": 0.65,
+          "scale": 0.79,
+          "angle": 0,
+          "x": 0.51,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0,
+            "width": 0.81,
+            "cloud": 0.82,
+            "glow": 0.79,
+            "opacity": 0.82
+          }
+        },
+        {
+          "id": "haimao-wake-spark-3",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.65,
+          "scale": 0.97,
+          "angle": 90,
+          "x": 0.45,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0.12,
+            "width": 0.48,
+            "count": 18
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-rupture",
+      "name": "海猫 · 爆破 · 灼星",
+      "tracks": [
+        {
+          "id": "haimao-rupture-dawn-burst-1",
+          "unit": "dawn-burst",
+          "start": 0,
+          "life": 0.72,
+          "scale": 1.04,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "shape": 0.79,
+            "width": 0.77,
+            "glow": 0.68,
+            "shards": 0.9
+          }
+        },
+        {
+          "id": "haimao-rupture-shock-jet-2",
+          "unit": "shock-jet",
+          "start": 0.04,
+          "life": 0.52,
+          "scale": 0.76,
+          "angle": 58,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0.93,
+            "fractal": 0.6,
+            "width": 0.48
+          }
+        },
+        {
+          "id": "haimao-rupture-shock-jet-3",
+          "unit": "shock-jet",
+          "start": 0.065,
+          "life": 0.55,
+          "scale": 0.91,
+          "angle": -48,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "shape": 0.95,
+            "width": 0.55
+          }
+        },
+        {
+          "id": "haimao-rupture-spark-4",
+          "unit": "spark",
+          "start": 0.06,
+          "life": 1.13,
+          "scale": 1.02,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "width": 0.39,
+            "shape": 0.94,
+            "count": 45
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-impact",
+      "name": "海猫 · 命中 · 闪断",
+      "tracks": [
+        {
+          "id": "haimao-impact-ring-1",
+          "unit": "ring",
+          "start": 0,
+          "life": 0.34,
+          "scale": 0.81,
+          "angle": -18,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "width": 0.48,
+            "shape": 0.55,
+            "cloud": 0.52
+          }
+        },
+        {
+          "id": "haimao-impact-beam-impact-2",
+          "unit": "beam-impact",
+          "start": 0,
+          "life": 0.27,
+          "scale": 1.23,
+          "angle": 23,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "glow": 0.84,
+            "shards": 0.86,
+            "opacity": 1,
+            "width": 0.45
+          }
+        },
+        {
+          "id": "haimao-impact-spark-3",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.54,
+          "scale": 0.95,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0.92,
+            "width": 0.52,
+            "count": 27,
+            "power": 1.35
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-reform",
+      "name": "海猫 · 重组 · 逆流",
+      "tracks": [
+        {
+          "id": "haimao-reform-helix-1",
+          "unit": "helix",
+          "start": 0,
+          "life": 1.13,
+          "scale": 0.97,
+          "angle": 180,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "width": 0.45,
+            "shape": 0.82,
+            "cloud": 0.8,
+            "fractal": 0.48
+          }
+        },
+        {
+          "id": "haimao-reform-helix-2",
+          "unit": "helix",
+          "start": 0.12,
+          "life": 1.09,
+          "scale": 0.91,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "width": 0.27,
+            "shape": 0.72,
+            "power": 1.06
+          }
+        },
+        {
+          "id": "haimao-reform-arc-3",
+          "unit": "arc",
+          "start": 0.34,
+          "life": 0.71,
+          "scale": 0.89,
+          "angle": -119,
+          "x": -0.54,
+          "y": 0.35,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "width": 0.62,
+            "shape": 0.41
+          }
+        },
+        {
+          "id": "haimao-reform-arc-4",
+          "unit": "arc",
+          "start": 0.36,
+          "life": 0.68,
+          "scale": 0.82,
+          "angle": 61,
+          "x": 0.54,
+          "y": -0.35,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "width": 0.74,
+            "shape": 0.54
+          }
+        },
+        {
+          "id": "haimao-reform-spark-5",
+          "unit": "spark",
+          "start": 0,
+          "life": 1.4,
+          "scale": 0.89,
+          "angle": 0,
+          "x": 0,
+          "y": -0.91,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "count": 26,
+            "particleMotion": "ember",
+            "shape": 0.78,
+            "width": 0.39
+          }
+        }
+      ]
+    },
+    {
+      "id": "haimao-defeat",
+      "name": "海猫 · 终幕 · 日陨",
+      "tracks": [
+        {
+          "id": "haimao-defeat-eclipse-1",
+          "unit": "eclipse",
+          "start": 0,
+          "life": 0.66,
+          "scale": 0.91,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 0.54,
+            "shards": 1,
+            "glow": 0.95,
+            "width": 1
+          }
+        },
+        {
+          "id": "haimao-defeat-ribbon-2",
+          "unit": "ribbon",
+          "start": 0.075,
+          "life": 0.47,
+          "scale": 1.09,
+          "angle": 19,
+          "x": 0,
+          "y": -0.08,
+          "muted": false,
+          "overrides": {
+            "color": "#fff2c4",
+            "shape": 0.11,
+            "width": 0.43,
+            "warp": 0
+          }
+        },
+        {
+          "id": "haimao-defeat-ribbon-3",
+          "unit": "ribbon",
+          "start": 0.14,
+          "life": 0.55,
+          "scale": 1.04,
+          "angle": -31,
+          "x": 0,
+          "y": -0.16,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4317",
+            "shape": 0.19,
+            "width": 0.29,
+            "warp": 0
+          }
+        },
+        {
+          "id": "haimao-defeat-chips-4",
+          "unit": "chips",
+          "start": 0.31,
+          "life": 1.66,
+          "scale": 0.98,
+          "angle": 0,
+          "x": 0,
+          "y": -0.11,
+          "muted": false,
+          "overrides": {
+            "color": "#873344",
+            "shape": 0.99,
+            "width": 0.3,
+            "fractal": 0.68,
+            "count": 25
+          }
+        },
+        {
+          "id": "haimao-defeat-spark-5",
+          "unit": "spark",
+          "start": 0.27,
+          "life": 1.8,
+          "scale": 1.09,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffba57",
+            "shape": 1,
+            "width": 0.48,
+            "power": 1.25,
+            "count": 38
           }
         }
       ]

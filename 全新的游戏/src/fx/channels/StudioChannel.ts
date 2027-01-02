@@ -5,7 +5,7 @@ import type { FxChannel } from '../runtime/FxChannel';
 import type { FxStudioSpec,FxStudioHandle,FxBeamSpec,FxBeamHandle,FxExplosionSpec,FxHandle } from '../core/types';
 import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,spellFireVariant,type StudioGroup,prepareBuiltinStudio,type PreparedStudio } from './studio/catalog';
 import { StudioBatch,type CloudUniforms } from './studio/StudioBatch';
-import { type Plan } from '../studio-v6/budget';
+import { type Plan } from '../studio-v7/budget';
 import {wantsFull} from './studio/visibility';
 import {FxFrame,persistentFxDistance,persistentFxFade,persistentFxFull} from '../runtime/FxFrame';
 import type {FxWarmupPass} from '../runtime/FxWarmupPass';
@@ -13,7 +13,7 @@ import {StudioMergedBatches} from './studio/StudioMergedBatches';
 import {BallisticTrails} from './studio/BallisticTrails';
 import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
 import {SharedFirePool} from './studio/SharedFirePool';
-import {isBeamKind,BEAM_PARTS} from '../studio-v6/runtime/beam';
+import {isBeamKind,BEAM_PARTS} from '../studio-v7/runtime/beam';
 
 export interface StudioCloudFrame {current:THREE.Texture|null;previous:THREE.Texture|null;blend:number}
 const MAX_RELEASES=24; // Generic logical leases, independent of the visible GPU budget.
@@ -32,7 +32,7 @@ export class StudioChannel implements FxChannel {
   private readonly builtinBlast:StudioGroup|undefined;
   private readonly builtinEmbers:StudioGroup|undefined;
   private readonly builtinSupport:StudioGroup|undefined;
-  private readonly builtinDisasters:Map<string,StudioGroup>;
+  private readonly builtinWorldGroups:Map<string,StudioGroup>;
   private spellFire:StudioGroup;
   smokeLook:PreparedStudio['smoke'];
   private slots:Slot[]=[];
@@ -42,7 +42,7 @@ export class StudioChannel implements FxChannel {
   private readonly merged:StudioMergedBatches;
   private readonly fires:SharedFirePool;
   private arcs?:BallisticTrails;
-  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.builtinSupport=this.catalog.get('support-zone');this.builtinDisasters=new Map([...this.catalog].filter(([id])=>id.startsWith('disaster-')||id==='potato-vortex'));this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
+  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.builtinSupport=this.catalog.get('support-zone');this.builtinWorldGroups=new Map([...this.catalog].filter(([id])=>id.startsWith('disaster-')||id.startsWith('haimao-')||id==='potato-vortex'));this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
   /** Immutable definitions can be shared across local scene runtimes; live slots never are. */
   get definitionSnapshot():PreparedStudio{return {groups:new Map(this.catalog),spell:this.spellFire,smoke:this.smokeLook};}
   get groups(){return Array.from(this.catalog.values(),g=>({
@@ -151,9 +151,9 @@ export class StudioChannel implements FxChannel {
   }
   spawn(spec:FxStudioSpec):FxStudioHandle{
     if(spec.sustain&&(spec.groupId==='volume-fire-demo'||spec.groupId==='ifrit-spell-flame'))return this.fires.spawn(spec);
-    const def=spec.groupId==='ifrit-spell-flame'?this.spellFire:this.catalog.get(spec.groupId)??(spec.groupId==='bomber-embers'?this.builtinEmbers:spec.groupId==='support-zone'?this.builtinSupport:this.builtinDisasters.get(spec.groupId));
+    const def=spec.groupId==='ifrit-spell-flame'?this.spellFire:this.catalog.get(spec.groupId)??(spec.groupId==='bomber-embers'?this.builtinEmbers:spec.groupId==='support-zone'?this.builtinSupport:this.builtinWorldGroups.get(spec.groupId));
     const no=():FxStudioHandle=>({kind:'studio',active:false,setPosition(){},setStrength(){},dispose(){}});
-    if(!def||def.duration<=0||!Number.isFinite(spec.elapsed??0)||(spec.elapsed??0)<0||(!spec.sustain&&(spec.elapsed??0)>=def.duration)||(spec.sustain&&!def.rows.every(r=>r.kind==='volume-flame'||r.kind==='smoke'||r.kind==='spark'||r.kind==='helix'||(r.kind==='ring'&&(r.look.ringMotion==='field'||r.look.ringMotion==='field-volume'))))||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
+    if(!def||def.duration<=0||!Number.isFinite(spec.elapsed??0)||(spec.elapsed??0)<0||(!spec.sustain&&(spec.elapsed??0)>=def.duration)||(spec.sustain&&!def.rows.every(r=>r.kind==='volume-flame'||r.kind==='smoke'||r.kind==='spark'||r.kind==='helix'||r.kind==='eclipse'||r.kind==='ribbon'||r.kind==='magic-trail'||(r.kind==='ring'&&(r.look.ringMotion==='field'||r.look.ringMotion==='field-volume'))))||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
     if(spec.groundSurface&&(spec.space!=='ground'||def.rows.length!==1||def.rows[0].kind!=='ring'||!(def.rows[0].look.ringMotion==='field'||def.rows[0].look.ringMotion==='field-volume')))return no();
     const worldSpec=spec.groundSurface?{...spec,scale:(spec.scale??1)/def.rows[0].scale}:spec;
     const lease=this.lease(worldSpec,def);if(!lease)return no();
@@ -169,7 +169,7 @@ export class StudioChannel implements FxChannel {
     const no=():FxBeamHandle=>({kind:'beam',active:false,setEndpoints(){},dispose(){}});
     if(!validBeamVisual(spec))return no();
     const sentinel=spec.groupId==='sentinel-beam';
-    const installed=this.catalog.get(spec.groupId??'drone-beam');
+    const installed=this.catalog.get(spec.groupId??'drone-beam')??this.builtinWorldGroups.get(spec.groupId??'drone-beam');
     const compatible=(g:StudioGroup|undefined):g is StudioGroup=>!!g&&g.duration>0&&(sentinel
       ?g.rows.every(r=>isBeamKind(r.kind)||((r.kind==='ring'||r.kind==='spark'||r.kind==='smoke')&&r.look.blend==='add'))&&g.rows.some(r=>r.kind==='beam-core')
       :g.rows.every(r=>isBeamKind(r.kind))&&BEAM_PARTS.every(k=>g.rows.some(r=>r.kind===k)));
@@ -182,6 +182,11 @@ export class StudioChannel implements FxChannel {
     const {slot,id}=lease;
     return {kind:'beam',get active(){return slot.active&&slot.id===id;},
       setEndpoints(from,to){if(slot.active&&slot.id===id&&beam.set(from,to))slot.group.position.copy(beam.center);},
+      setProgress(progress){
+        if(!slot.active||slot.id!==id||!Number.isFinite(progress))return;
+        slot.rate=0;
+        slot.clock.value=Math.max(0,Math.min(1,progress))*slot.duration;
+      },
       dispose:()=>{if(slot.id===id)this.retire(slot);}};
   }
   private configure(s:Slot,plan:Plan,strength=s.strength){

@@ -124,6 +124,8 @@ export interface ChunkData {
   stairOrder?:Uint8Array;
   /** 生成期地标宝箱候选（逐4m格）；非候选格不刷箱。 */
   chestSites?:Uint8Array;
+  /** 每个真实房间恰好一个中心候选；与箱子、屋顶碰撞独立。 */
+  npcRooms?:Uint8Array;
 }
 
 // ============ L4a 连通性修复（角色级；对特殊布局同样兜底） ============
@@ -498,7 +500,7 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     let ramps: Uint8Array | undefined;
     const ids = new Uint8Array(BLOCKS_PER_SIDE ** 2);
     const heights = new Float32Array(ids.length);
-    let caps:Float32Array|undefined,ceils:Float32Array|undefined,sites:Uint8Array|undefined,roofMaterial:Uint8Array|undefined,stairs:Uint8Array|undefined;
+    let caps:Float32Array|undefined,ceils:Float32Array|undefined,sites:Uint8Array|undefined,roofMaterial:Uint8Array|undefined,stairs:Uint8Array|undefined,roomSites:Uint8Array|undefined;
     for (let i = 0; i < ids.length; i++) {
       const x = chunkX * BLOCKS_PER_SIDE + i % BLOCKS_PER_SIDE;
       const z = chunkZ * BLOCKS_PER_SIDE + Math.floor(i / BLOCKS_PER_SIDE);
@@ -516,6 +518,7 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
       }
       if(cell.stair)(stairs??=new Uint8Array(ids.length))[i]=cell.stair;
       if(cell.chest){sites??=new Uint8Array(ids.length);sites[i]=1;}
+      if(cell.npcRoom)(roomSites??=new Uint8Array(ids.length))[i]=1;
     }
     const data = toChunkData(ids, heights, chunkX, chunkZ, landformGroup(region.kind), region.kind,caps);
     data.landform = true;
@@ -526,6 +529,7 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     if(building)data.building=building;
     if(stairs)data.stairOrder=stairs;
     if(sites)data.chestSites=sites;
+    if(roomSites)data.npcRooms=roomSites;
     return data;
   }
 

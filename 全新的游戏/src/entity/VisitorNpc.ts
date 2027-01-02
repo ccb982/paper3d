@@ -30,6 +30,7 @@ import type { VisitorModelStyle } from '../services/render/VisitorModelRenderer'
 import type { VisitorBodyLike } from '../services/render/VisitorBodyLike';
 import { sameTeam } from '../services/combat/teams';
 import { RasterMap } from '../services/map/RasterMap';
+import { VisitorWander } from '../systems/visitors/VisitorWander';
 
 /** 访客状态：接近舰船 →（抵达待进舰 / 被打跑）→ 已进舰 / 已逃走（均为世界侧退场） */
 export type VisitorPhase = 'approaching' | 'arrived' | 'fleeing' | 'fled' | 'entered';
@@ -105,6 +106,7 @@ export interface VisitorNpcOptions {
   z: number;
   /** ★ 目标点（舰船当前位置）读取器：每帧调用，舰船移动后也能追上 */
   getTarget: () => { x: number; z: number } | null;
+  roomResident?:boolean;
   /** ★ 抵达舰船回调（访客系统接管：进舰提示 + 舰内入住 + 世界侧退场） */
   onArrive?: (visitor: VisitorNpcBase) => void;
   /** ★ 被打跑回调（访客系统接管：取消本次拜访 + 世界侧退场；台词/提示由上层播） */
@@ -123,6 +125,9 @@ export class VisitorNpcBase extends CharacterBase {
   readonly arriveRadius: number;
   /** 交互半径（途中 E 对话判定；与事件 NPC 同口径） */
   readonly interactRadius: number;
+  readonly roomResident:boolean;
+  seenToday=false;
+  private readonly wander:VisitorWander|null;
 
   private phase: VisitorPhase = 'approaching';
   private readonly fleeThreshold: number;
@@ -164,6 +169,8 @@ export class VisitorNpcBase extends CharacterBase {
       facing: '前',
     });
     this.def = opts.def;
+    this.roomResident=!!opts.roomResident;
+    this.wander=this.roomResident?new VisitorWander({x:opts.x,y:opts.y,z:opts.z}):null;
     this.moveSpeed = opts.def.moveSpeed ?? VISITOR_MOVE_SPEED;
     this.arriveRadius = opts.def.arriveRadius ?? VISITOR_ARRIVE_RADIUS;
     this.interactRadius = opts.def.interactRadius ?? 3.2;
@@ -406,6 +413,12 @@ export class VisitorNpcBase extends CharacterBase {
   // ============ 接近 / 抵达 ============
 
   private updateApproach(dt: number): void {
+    if(this.wander){
+      const p=this.entity.position,target=this.wander.step(p,dt);
+      if(target)this.steerAndAdvance(target.x-p.x,target.z-p.z,dt,this.moveSpeed*.6,true);
+      else {this.stopMove();this.playVisitorAnim(false);this.followTerrain(dt);}
+      return;
+    }
     const target = this.getTarget();
     if (!target) {
       this.stopMove();
@@ -527,7 +540,9 @@ export class VisitorNpcBase extends CharacterBase {
   /** 子类钩子：接近阶段每帧（独立表现/事件判定） */
   protected onVisitorTick(_dt: number): void {}
 
-  private arrive(): void {
+  /** 抵达舰船；正常步行和调试直接登舰共享该入口。 */
+  arrive(): void {
+    if (this.phase !== 'approaching') return;
     this.phase = 'arrived';
     this.stopMove();
     this.playVisitorAnim(false);

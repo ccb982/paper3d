@@ -15,7 +15,7 @@ export const LANDFORM_NAMES = {
 export type Landform = keyof typeof LANDFORM_NAMES;
 export type Surface = 'lowland' | 'gravel' | 'sand' | 'shale' | 'strata' | 'rock' | 'ice' |
   'trail' | 'frost' | 'moss' | 'wall' | 'paving' | 'timber' | 'turf' | 'water' | 'mudbank' | 'caveFloor' | 'caveRock' | 'castleBrick';
-export interface Cell { height: number; surface: Surface; cap?:number; ceiling?:number; roofMaterial?:'brick'; stair?:number; chest?:number; exterior?:boolean }
+export interface Cell { height: number; surface: Surface; cap?:number; ceiling?:number; roofMaterial?:'brick'; stair?:number; chest?:number; npcRoom?:boolean; exterior?:boolean }
 
 const clamp = (t: number) => Math.max(0, Math.min(1, t));
 function smooth(t: number): number {
@@ -186,13 +186,13 @@ export function castleCell(u:number,v:number,salt:number,detail:number,compact:b
       const battlement=(Math.abs(keepV)===2?a:Math.abs(keepV))%2===0;
       return stone(15+(battlement?1.5:0),brick);
     }
-    return roof(0,15,11.5,'paving');
+    return {...roof(0,15,11.5,'paving'),npcRoom:u===0&&keepV===0};
   }
   const du=a-houseX,dv=b-houseZ;
   if(Math.abs(du)<=2&&Math.abs(dv)<=2){
     const door=du===-2&&dv===0;
     if((Math.abs(du)===2||Math.abs(dv)===2)&&!door)return stone(6,brick);
-    return roof(0,6,3.5,'timber',Math.abs(du)<=1&&Math.abs(dv)<=1);
+    return {...roof(0,6,3.5,'timber',Math.abs(du)<=1&&Math.abs(dv)<=1),npcRoom:du===0&&dv===0};
   }
   // Inner court is open, level and unobstructed. Streets connect all four
   // houses to the court; decoration never claims the two main approaches.

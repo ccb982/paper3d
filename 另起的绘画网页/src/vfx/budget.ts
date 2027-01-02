@@ -92,6 +92,7 @@ function envelope(r:Resolved, count:number) {
   const {shape:s,width:w} = r.look
   if (isForm(r.kind)) return formArea(r.kind,s,w,count)
   switch(r.kind) {
+    case 'eclipse': return 4
     case 'sheet': return 4*(.72+.5*s)**2
     case 'flame': return 4*(.39+.47*w)*(.67+.48*s)
     case 'volume-flame': return fireEnvelope(s,w)

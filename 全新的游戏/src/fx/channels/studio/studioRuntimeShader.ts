@@ -1,10 +1,14 @@
 // Runtime adapter only; keep the editor package ABI and checksum unchanged.
-import {vertexShader} from '../../studio-v6/preview/studioShader';
+import {vertexShader} from '../../studio-v7/preview/studioShader';
 // aPowerWarp.z is unused by procedural groups (FTX palette slot otherwise).
 // 0 = authored one-shot, 1..2 = continuous fire with independently fading intensity.
 export const runtimeVertexShader=vertexShader
   .replace('float k=1.-square(1.-t);',`bool sustained=!uFtx&&aPowerWarp.z>=1.;
-    if(sustained&&(uKind==10||uKind==16))t=.5;
+    // Hold the open part of the authored envelope. The live cloud, solar
+    // prominences and particle cycles continue on the shared scene clock.
+    if(sustained&&(uKind==10||uKind==16||uKind==22))t=.5;
+    if(sustained&&uKind==0)t=.3;
+    if(sustained&&uKind==9)t=.56;
     if(sustained&&uKind==1&&aRig2.w>.5)t=fract(max(0.,uClock-aTime.x)/max(.001,aTime.y-aTime.x));
     float k=1.-square(1.-t);`)
   .replace('vColor=aColor;',`vColor=aColor;

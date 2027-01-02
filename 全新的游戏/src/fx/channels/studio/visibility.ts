@@ -1,8 +1,8 @@
 // Visibility and LOD are evaluated for each release, against the actual camera.
 // Bounds conservatively cover the shader-generated motion; CPU lifecycle is independent.
 import * as THREE from 'three';
-import type {Resolved} from '../../studio-v6/presets';
-import {beamLength,isBeamKind,spansBeam} from '../../studio-v6/runtime/beam';
+import type {Resolved} from '../../studio-v7/presets';
+import {beamLength,isBeamKind,spansBeam} from '../../studio-v7/runtime/beam';
 /** Conservative local enclosing sphere; positions/rotations are already in group space. */
 export function groupRadius(rows:readonly Resolved[]):number{
   let radius=.01;
@@ -10,6 +10,7 @@ export function groupRadius(rows:readonly Resolved[]):number{
     let extent:number;
     switch(r.kind){
       case 'ring': extent=1.3;break;
+      case 'eclipse':extent=Math.SQRT2;break;
       case 'arc':case 'shock-jet':case 'frost':case 'splash':case 'helix':case 'hex-shell':case 'fault':extent=1.55;break;
       case 'chips':case 'petals':case 'bubbles':extent=1.85;break;
       case 'dawn-burst': extent=Math.SQRT2*(.6+.65*r.look.shape);break;

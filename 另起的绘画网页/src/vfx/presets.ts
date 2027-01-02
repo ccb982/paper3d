@@ -24,6 +24,7 @@ export const KINDS = {
   'magic-core': ['魔法弹芯', '射程', '晶核大小', '独立飞行的菱形晶核，可单独用于能量球、弹体与原地聚能'],
   'magic-trail': ['魔法尾迹', '射程', '尾长', '独立的云纹尾羽与逸散碎光，和弹芯同步移动，也可单独使用'],
   'dawn-burst': ['爆裂黎明', '扩散范围', '气浪厚度', '白红闪爆撕出黑棘，冷色气浪推开，逆向红弧与余烬消散'],
+  eclipse: ['黑日冕焰', '暗核半径', '冕焰长度', '背光暗核、偏心日弧与逆行棱片，辉光和碎片密度独立可调'],
   arc: ['枝状闪电', '偏折', '电流', '先导电弧劈向前方，侧枝分流后主干回闪'],
   'shock-jet': ['激波喷流', '射程', '扩口', '喷口沿轴向推开，菱形激波节逐个亮起、截断'],
   frost: ['霜花结晶', '分枝', '晶棱', '六向主晶脊长出羽枝，亮缘从根部向尖端解体'],
@@ -36,7 +37,7 @@ export const KINDS = {
   bubbles: ['浮光液珠', '漂移', '珠径', '不同尺度的透光液珠摆动上浮，拉伸后破裂'],
 } as const
 export type PresetId = keyof typeof KINDS
-export const isEnergyKind = (kind: PresetId) => kind==='flame' || kind==='volume-flame' || kind==='dawn-burst' || isBeamKind(kind) || isMagicKind(kind)
+export const isEnergyKind = (kind: PresetId) => kind==='flame' || kind==='volume-flame' || kind==='dawn-burst' || kind==='eclipse' || isBeamKind(kind) || isMagicKind(kind)
 /** 只在显示和渲染时回退，避免旧工程写入多余字段或阻断轨道继承。 */
 export const ENERGY_DEFAULTS = { glow: .65, shards: .72 } as const
 export interface Look {
@@ -180,6 +181,7 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     'magic-core': { color: '#a259ff', shape: .84, width: .8, cloud: .42 },
     'magic-trail': { color: '#a259ff', shape: .84, width: .8, cloud: .72, opacity:.83 },
     'dawn-burst': { color:'#ed1425', shape:.92, width:.56, glow:.82, shards:.84, cloud:.38, blend:'normal' },
+    eclipse: { color:'#ff481c',shape:.72,width:.74,glow:.83,shards:.74,cloud:.66,fractal:.46,fractalScale:.38,blend:'normal' },
     arc: { color:'#996aff', shape:.73, width:.53, cloud:.2 },
     'shock-jet': { color:'#ff922d', shape:.9, width:.62, cloud:.42 },
     frost: { color:'#53ccff', shape:.85, width:.57, cloud:.16 },
@@ -285,7 +287,7 @@ function extendLibrary(p:Project):Project {
   if(!['ribbon','ring','spark','smoke','decal','sheet'].every(id=>builtins.has(id)))return p
   const folders=p.unitGroups??[]
   const ids=new Set([...p.units,...folders,...p.groups,...p.groups.flatMap(g=>g.tracks)].map(item=>item.id))
-  const added:PresetId[]=['flame','volume-flame',...BEAM_PARTS,...MAGIC_PARTS,'dawn-burst',...forms]
+  const added:PresetId[]=['flame','volume-flame',...BEAM_PARTS,...MAGIC_PARTS,'dawn-burst','eclipse',...forms]
   const exists=folders.some(g=>g.id===BEAM_FOLDER.id)
   const magicExists=folders.some(g=>g.id===MAGIC_FOLDER.id)
   const missing=added.filter(kind=>!p.units.some(u=>u.kind===kind) && !ids.has(kind)

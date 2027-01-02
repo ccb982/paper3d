@@ -186,6 +186,7 @@ export class NightEncounter {
   killed(target:EntityBase) {
     if (target!==this.actor) return false;
     this.rules.defeat();
+    this.view?.defeat();
     this.stop();
     this.ports.ui.showNotice('海猫已击败 · 时间恢复，航行终端已解锁',6);
     return true;

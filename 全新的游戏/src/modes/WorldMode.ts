@@ -1236,7 +1236,7 @@ export class WorldMode implements IGameMode {
             v.setPaused(false);
             return;
           }
-          if (v.visitPhase === 'approaching' && !v.def.leaveAfterDialogue) {
+          if (v.visitPhase === 'approaching' && !v.def.leaveAfterDialogue && !v.roomResident) {
             v.setPaused(false);
           } else {
             this.visitorManager?.dismiss(v);
@@ -1675,6 +1675,41 @@ export class WorldMode implements IGameMode {
     if(this.openBattlefieldSpace(spaceId, asset)) return {ok:true,message:`已进入 ${spaceId}`};
     return {ok:false,message:'子空间打开失败'};
   }
+  canDeveloperNpc():boolean {
+    return this.canDeveloperSpace() && this.canOpenDeveloper() && !!this.visitorManager && !this.landing &&
+      !this.takeoff && !this.bossRun && !this.night?.exclusive && !this.relay?.locksPlayer;
+  }
+
+  async developerSpawnNpc(id:string):Promise<DeveloperResult> {
+    if(!this.canDeveloperNpc())return {ok:false,message:'请先正常落地或进入舰内'};
+    const manager=this.visitorManager, phase=this.phase;
+    if(!manager)return {ok:false,message:'访客系统尚未就绪'};
+    const result=await manager.spawnDebug(id,()=>{
+      // 异步资源加载完成后再检查场景与位置，避免在转场后生成。
+      if(this.visitorManager!==manager || this.phase!==phase || !this.canDeveloperNpc())return null;
+      if(phase==='interior'){
+        const p=this.ship.position;
+        return {x:p.x,y:p.y,z:p.z,interior:true};
+      }
+      const p=this.player.position,feet=p.y-this.player.jumpHeight;
+      const f=this.cameraCtrl.getFrame().forward,angle=Math.atan2(f.x,f.z);
+      const obstacles:StaticObstacle[]=[];
+      for(const r of [2.6,3.0,4.5,6])for(const offset of [0,.65,-.65,1.3,-1.3,Math.PI]){
+        const x=p.x+Math.sin(angle+offset)*r,z=p.z+Math.cos(angle+offset)*r;
+        const y=this.raster.surfaceHeightAtFor(x,z,feet);
+        if(!Number.isFinite(y)||Math.abs(y-feet)>1.1||this.raster.tileDefAt(x,z).genRole==='pit')continue;
+        queryStaticObstaclesInto(x,z,.75,obstacles);
+        if(obstacles.some(o=>!o.supportOnly && y<o.y+o.hy-.05 && y+3.4>o.y-o.hy &&
+          !!pushOutOBB(x,z,.75,o.x,o.z,o.hw??o.r,o.hl??o.r,o.yaw??0)))continue;
+        if(manager.visitors.some(v=>v.def.id!==id && Math.hypot(v.position.x-x,v.position.z-z)<1.8))continue;
+        return {x,y,z,interior:false};
+      }
+      return null;
+    });
+    if(result.ok && phase==='interior' && this.shipInterior)this.applyShipInteriorEvents(this.shipInterior);
+    return result;
+  }
+
   canDeveloperDisaster():boolean{return this.phase==='explore'&&!this.returning&&!this.shipDestroyed&&!this.player?.dead&&!!this.disasters;}
   developerGrant(kind:DeveloperKind,id:string,count:number):DeveloperResult {
     if(!this.session||this.returning||this.shipDestroyed)return {ok:false,message:'当前无法添加'};
@@ -1783,7 +1818,7 @@ export class WorldMode implements IGameMode {
         }
       }
       // ★ 访客（途中可对话；优先级低于事件 NPC）
-      this.nearbyVisitor = this.visitorManager?.nearestTalkable(p0.x, p0.z) ?? null;
+      this.nearbyVisitor = this.visitorManager?.nearestTalkable(p0.x, p0.z,p0.y) ?? null;
     }
     // ★ 采集物：接触即自动入包（2026-09-14 用户定调；0.1s 节拍省查询，JS 查 propRegistry）
     this.autoPickToastCd = Math.max(0, this.autoPickToastCd - dt);
@@ -1853,16 +1888,24 @@ export class WorldMode implements IGameMode {
     // ★ 舰内房间（2026-09-13）：世界冻结，只驱动房间场景（行走；操作走按钮条）
     if (this.phase === 'interior') {
       this.shipInterior?.update(dt);
+      if(this.shipInterior&&this.camera&&this.visitorManager){
+        const vis=buildVisibility(this.camera);
+        if(this.visitorManager.recordInteriorVisible(this.shipInterior.visibleEventBodyIds((x,y,z,r)=>vis.isVisible(x,y,z,r))))
+          this.applyShipInteriorEvents(this.shipInterior);
+      }
       return;
     }
 
     // ★ 舰船已毁：冻结玩法更新（结算/复活面板接管；相机/输入不再跑）
     if (this.shipDestroyed) return;
 
-    // ★ 访客：当天首次探索 → 生成 1~2 名（航行飞越/舰内不刷；落点取当前停靠点）
+    // ★ 访客：每日 1～3 名，仅在大地图房屋/城堡生成并游荡，不自然登舰。
     if (this.phase === 'explore' && !this.visitorsSpawned) {
       this.visitorsSpawned = true;
       this.visitorManager?.beginDay(this.curDay);
+    }
+    if(this.phase==='explore'&&!this.bossRun&&!this.night?.exclusive){
+      const p=this.player.position;this.visitorManager?.scanRooms(dt,p.x,p.z);
     }
 
     // ★ 事件 NPC：走远回收（防无限世界累积；对话中的 NPC 不回收）
@@ -2310,6 +2353,7 @@ export class WorldMode implements IGameMode {
     //   ★ 航行期（phase==='sail'）实体管线全免 —— 跳过。
     if (this.phase !== 'sail' && this.vis) {
       this.entities.cull(this.vis);
+      if(this.phase==='explore')this.visitorManager?.recordVisible();
       this.entities.present(dt);
     }
 
@@ -4037,7 +4081,7 @@ export class WorldMode implements IGameMode {
 
   /** ★ 途中访客对话：暂停赶路 + 看向玩家；结束由 dialogue.onEnd 续行/离舰 */
   private startVisitorDialogue(v: VisitorNpcBase): void {
-    if (!this.dialogue) return;
+    if (!this.dialogue || !this.visitorManager?.markSeen(v)) return;
     if (!this.dialogue.start(v.approachDialogue)) return;
     this.pendingVisitor = v;
     v.setPaused(true);
@@ -4398,6 +4442,7 @@ export class WorldMode implements IGameMode {
     })));
     const quads = fixed.map((f) => ({ x: f.x, z: f.z, assetUrl: f.event.npc.portrait }));
     const guests = interiorVisitors(this.visitorManager?.insiders ?? [], (v, x, z, index) => {
+      if(!this.visitorManager?.markSeen(v))return;
       if (!this.dialogue.start(v.visitDialogue)) return;
       interior.focusDialogue(this.dialogue, x, z, index);
       this.pendingVisitor = v;
