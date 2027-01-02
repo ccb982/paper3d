@@ -17,6 +17,7 @@ export class ZcSummonGame implements MiniGame {
   private foot!: HTMLElement;
   private action!: HTMLButtonElement;
   private inputs = new Map<string,HTMLInputElement>();
+  private waiverInput:HTMLInputElement|null=null;
   private selected:string|null=null;
   private disposed=false;
   constructor(private readonly order:ZcSummonOrder,private readonly icons?:ItemIconRegistry|null,
@@ -46,7 +47,7 @@ export class ZcSummonGame implements MiniGame {
     }
   }
   private showOffer(last?:ZcAttempt):void{
-    this.header();this.body.replaceChildren();this.foot.replaceChildren();this.inputs.clear();
+    this.header();this.body.replaceChildren();this.foot.replaceChildren();this.inputs.clear();this.waiverInput=null;
     if(this.order.chance===0){
       this.status.textContent='ZC今天太累了，明天再来吧。';
       this.body.append(this.el('div','zc-empty','今日召唤成功率已降为 0%。不再收取任何材料。'));
@@ -69,6 +70,11 @@ export class ZcSummonGame implements MiniGame {
       row.append(text,input);list.append(row);this.inputs.set(m.id,input);
     }
     this.body.append(list);
+    if(this.order.waiverAvailable){
+      const label=this.el('label','zc-waiver');label.style.cssText='display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;cursor:pointer';
+      const cb=this.el('input','');cb.type='checkbox';cb.onchange=()=>this.updatePayment();
+      label.append(cb,this.el('span','','使用教父的卡（今日抵扣本次供奉材料）'));this.body.append(label);this.waiverInput=cb;
+    }
     const auto=this.button('自动凑齐','zc-btn zc-auto',()=>this.autoFill());
     this.action=this.button('召唤ZC','zc-btn zc-primary',()=>this.attempt());
     const leave=this.button('离开','zc-btn',()=>this.host.finish(0,'leave'));
@@ -92,7 +98,7 @@ export class ZcSummonGame implements MiniGame {
   private attempt():void{
     if(this.disposed||this.action.disabled)return;
     this.action.disabled=true;
-    const result=this.order.attempt(this.payment);
+    const result=this.order.attempt(this.payment, !!this.waiverInput?.checked);
     if(result==='success'||result==='pending')this.showRelics();else this.showOffer(result);
   }
   private showRelics():void{

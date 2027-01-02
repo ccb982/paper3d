@@ -138,7 +138,7 @@ function addChunk(x:number,z:number){
 
 const target=new T.Vector3(),fires=new SceneFirePool();
 const actor=(kind:string)=>({position:new T.Vector3(),camp:kind,entity:{id:kind==='player'?0:1,kind},
-  lifeState:'active',dead:false,hp:360,maxHp:360,attackSpeed:100,effects:null as ActiveEffect[]|null,
+  lifeState:'active',dead:false,hp:360,maxHp:360,attackSpeed:0,effects:null as ActiveEffect[]|null,
   onTakeDamage(n:number){this.hp=Math.max(0,this.hp-n);this.dead=!this.hp;}});
 const player=actor('player'),enemy=actor('enemy');
 let distance=Number(params.get('dist'))||17,pitch=.63,yaw=0,enabled=true,paused=false,last=0,noticeUntil=0,enemyAge=0,side=-1;
@@ -193,7 +193,7 @@ function snowAction(shot:boolean){
 function reset(){
   encounter?.dispose();fires.clear();fx.resetTransient();
   weather(false,0);raster.snow.reset();walkTime=-1;
-  for(const a of [player,enemy]){a.hp=360;a.dead=false;a.effects=null;a.attackSpeed=100;}
+  for(const a of [player,enemy]){a.hp=360;a.dead=false;a.effects=null;a.attackSpeed=0;}
   testingLava=false;
   if(dug){read(-1,5)!.levels.fill(0);refreshFloor();dug=false;}
   el('notice').textContent='';enemyAge=0;lastAction=0;action.textContent=verbs[idx];action.disabled=false;
@@ -208,7 +208,7 @@ function reset(){
 function dig(){
   if(region!=='siesta')return;
   if(paused){paused=false;el('pause').textContent='暂停';}
-  if(!testingLava){reset();frame(.01);}
+  if(!testingLava&&lastAction>0){reset();frame(.01);}
   const {x,z}=lavaPoint;
   target.set(x,.48,z);distance=13.7;pitch=.75;yaw=-.73;
   const y=raster.surfaceHeightAt(x,z);
@@ -291,7 +291,7 @@ function frame(dt:number){
   const boost=player.effects?.find(e=>e.id==='leithanien-practice');
   el('measure').textContent=testingLava?
     '测点生命值　喷口处 '+player.hp+' / 360　两米外敌人 '+enemy.hp+' / 360　熔流 '+field.cells.size+' 格':
-    boost?'攻速 '+player.attackSpeed+'　共鸣剩余 '+Math.ceil(boost.remaining)+' 秒':'';
+    boost?'攻速 +'+player.attackSpeed+'　共鸣剩余 '+Math.ceil(boost.remaining)+' 秒':'';
   fires.update(dt,enabled?fx:null,vis);
   encounter.present(dt,enabled?fx:null,vis);
   fx.update(dt,camera,vis,true);
@@ -344,7 +344,7 @@ async function main(){
     extra('dig','向下打一发',dig);
   }else if(region==='rim'){
     extra('pit',pit?'返回勘探站':'露天矿场',()=>location.search=link('pit',pit?'0':'1'));
-    if(pit)extra('overlook','俯看矿道',()=>{target.set(97,-11,1101);pitch=1.14;yaw=.37;zoom(54);});
+    if(pit)extra('overlook','俯看矿道',()=>{target.set(92,-8,1112);pitch=1.08;yaw=.56;zoom(57);});
   }
   el('reset').onclick=()=>{target.copy(original);yaw=angle;distance=dist;pitch=initialPitch;reset();frame(0);};
   el('close').onclick=()=>zoom(9);el('far').onclick=()=>zoom(32);

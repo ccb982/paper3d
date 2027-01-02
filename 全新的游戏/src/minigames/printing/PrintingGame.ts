@@ -32,6 +32,8 @@ export class PrintingGame implements MiniGame {
   private motion=this.el('span','printing-motion');
   private value=this.el('strong','printing-value');
   private pay!: HTMLButtonElement;
+  private waiverWrap!: HTMLLabelElement;
+  private waiverInput!: HTMLInputElement;
   private leave!: HTMLButtonElement;
   private status!: HTMLElement;
   private wear!: HTMLElement;
@@ -103,7 +105,11 @@ export class PrintingGame implements MiniGame {
     }
     const strip=this.el('div','printing-strip');
     strip.append(this.status,this.progress);
-    actions.append(this.leave,this.lastHit,this.reverse,this.push,this.pay);
+    this.waiverWrap=this.el('label','printing-waiver');this.waiverWrap.style.cssText='display:none;align-items:center;gap:6px;font-size:12px;cursor:pointer';
+    this.waiverInput=document.createElement('input');this.waiverInput.type='checkbox';
+    this.waiverInput.onchange=()=>{ if(this.stage==='quote') this.pay.disabled=this.insufficient&&!(this.waiverInput.checked&&this.order.waiverAvailable); };
+    this.waiverWrap.append(this.waiverInput,document.createTextNode('使用教父的卡（今日抵扣本次材料）'));
+    actions.append(this.leave,this.lastHit,this.reverse,this.push,this.waiverWrap,this.pay);
     this.root.append(strip,this.choices,this.box,actions);
     parent.append(this.root);
     this.canvas.addEventListener('pointerdown',this.pointerDown);
@@ -120,7 +126,7 @@ export class PrintingGame implements MiniGame {
     this.insufficient=false;
     this.progress.textContent='连印 '+this.order.rewardProgress+' / 3　·　已获 AMA-10的毛 × '+this.order.rewardsEarned;
     this.status.textContent=this.order.paid?'印刷完毕。下一组想印什么？':'选择一种已持有的 L0–L3 道具。';
-    this.box.hidden=true;this.pay.hidden=true;this.choices.hidden=false;
+    this.box.hidden=true;this.pay.hidden=true;this.waiverWrap.style.display='none';this.choices.hidden=false;
     this.syncControls();
     this.leave.textContent='不印了';
     this.choices.replaceChildren();
@@ -154,7 +160,7 @@ export class PrintingGame implements MiniGame {
     this.status.textContent=label;
     this.wheel.prepare(sectors.length);
     this.dial!.setFace(sectors.map(s=>s.label),stage==='materials');
-    this.pay.hidden=true;
+    this.pay.hidden=true;this.waiverWrap.style.display='none';
     this.syncControls();this.renderInfo();this.draw();this.animate();
   }
   private materialSectors():Sector[] {
@@ -195,6 +201,8 @@ export class PrintingGame implements MiniGame {
     this.insufficient=!this.order.canPay;
     this.status.textContent=this.insufficient?'材料不够。普瑞印刷看着你，等你作决定。':'报价已锁定，可以支付材料。';
     this.pay.hidden=false;this.pay.disabled=this.insufficient;
+    this.waiverWrap.style.display=this.order.waiverAvailable?'inline-flex':'none';
+    this.waiverInput.checked=false;
     this.wheel.prepare(this.sectors.length,this.insufficient);
     this.leave.textContent=this.insufficient?'买不起，告辞':'不买了';
     this.syncControls();this.renderInfo();this.draw();
@@ -232,7 +240,7 @@ export class PrintingGame implements MiniGame {
   }
   private purchase():void {
     if(this.stage!=='quote'||this.insufficient)return;
-    const result=this.order.pay();
+    const result=this.order.pay(this.waiverInput.checked&&this.order.waiverAvailable);
     if(result==='ok')this.showChoose();
     else if(result==='reward'){
       this.showChoose();

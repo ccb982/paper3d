@@ -5,7 +5,7 @@ import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createServer} from 'vite';
 import puppeteer from 'puppeteer-core';
 
-const touch=process.argv.includes('--touch');
+const touch=process.argv.includes('--touch'),perf=process.argv.includes('--lava-perf');
 const dir='.dbg/regional/preview'+(touch?'-mobile':'');
 const executablePath=[process.env.BROWSER_PATH,process.env.CHROME_PATH,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -24,12 +24,13 @@ try{
   browser=await puppeteer.launch({executablePath,headless:true,protocolTimeout:180000,
     args:['--enable-gpu','--force-high-performance-gpu',...(process.platform==='win32'?['--use-angle=d3d11']:[])]});
   for(const [region,[duration,suffix]] of Object.entries(cases)){
+    if(perf&&region!=='siesta')continue;
     if(process.argv.includes('--landmarks')&&!['pit','siesta','leithanien'].includes(region))continue;
     const page=await browser.newPage(),errors=[];
     const key=region==='pit'?'rim':region;
     page.on('pageerror',e=>errors.push(e.message.slice(0,700)));
     page.on('console',m=>{if(m.type()==='error'&&/shader|webgl|invalid|exception/i.test(m.text()))errors.push(m.text().slice(0,700));});
-    await page.goto(base+'terrain-region-check.html?qa&region='+key+(region==='pit'?'&pit=1':'')+'&width=960&touch='+Number(touch),
+    await page.goto(base+'terrain-region-check.html?qa&region='+key+(region==='pit'?'&pit=1':'')+'&width='+(perf?1920:960)+'&touch='+Number(touch),
       {waitUntil:'domcontentloaded',timeout:100000});
     await page.waitForFunction(()=>document.body.dataset.ready||document.querySelector('#error').textContent,{timeout:180000});
     assert.equal(await page.$eval('#error',e=>e.textContent),'');
@@ -75,7 +76,7 @@ try{
       const charging=await step(1.61,true);await shot('focus');
       const done=await step(1.78);await shot('concord');
       console.log('practice',charging,done);
-      assert.equal(charging.speed,100);assert.equal(done.speed,120);
+      assert.equal(charging.speed,0);assert.equal(done.speed,20);
       assert.ok(charging.ids.includes('terrain-leithanien-focus')&&done.ids.includes('terrain-leithanien-concord'));
     }
     if(region==='siesta'){
@@ -91,6 +92,7 @@ try{
       const start=await test(.87);await shot('start');
       const flow=await test(2.84);await shot('flow');
       await page.evaluate(()=>window.regionCheck.enable(false));
+      if(perf)await (await import('./perf/regional-lava.mjs')).measureLavaDraw(page);
       const muted=await test(1.08);await shot('muted');
       const cooled=await test(9.4);await shot('crust');
       const end=await test(9);
@@ -98,6 +100,16 @@ try{
       assert.ok(!first.springs&&early.springs&&!early.area&&early.hp===360);
       assert.ok(flow.area>start.area&&flow.foe<360&&flow.hp<flow.foe&&flow.burning>0&&flow.meshes===1);
       assert.ok(muted.hp<flow.hp&&muted.meshes===1&&end.area===0&&!end.meshes);
+      const reset=await page.evaluate(()=>{
+        const q=window.regionCheck;
+        q.reset();q.frame(.02);q.weather(true);q.dig();q.dig();window.advance(2.4);window.settle();
+        const field=q.peek().volcano.field;
+        const melt=q.raster.snow.depthAt(-50.5,346.5,-.2);
+        const area=field.cells.size;
+        document.querySelector('#day').click();window.settle();
+        return {area,melt,active:field.active,shown:!!q.peek().volcano.surface?.mesh.parent};
+      });
+      assert.ok(reset.area>0&&reset.melt<.01&&!reset.active&&!reset.shown,JSON.stringify(reset));
     }
     if(region==='kjerag'){
       const result=await page.evaluate(()=>{
@@ -175,5 +187,6 @@ try{
     console.log('PASS',region,suffix);
     await page.close();
   }
-  console.log('PASS eight Studio interactions, depth order, bullet holes, snow and thaw',touch?'mobile budget':'desktop');
+  console.log('PASS',perf?'volcano draw timing':process.argv.includes('--landmarks')?'three landmarks':
+    'eight Studio interactions, open pit, depth order, bullet holes, snow and thaw',touch?'mobile budget':'desktop');
 }finally{await browser?.close();await server.close();}

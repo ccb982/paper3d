@@ -6,6 +6,7 @@ import { CraftingManager, canPrintManufactureItem } from '../../systems/inventor
 import type { DialogueGrant } from '../../systems/dialogue/DialogueSystem';
 import items from '../../config/items.json';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
+import { godfatherCardAvailable, consumeGodfatherCard } from '../../services/item/NpcWaiver';
 
 const PRINT_ITEMS = items.items.filter(x => x.type !== 'material' && !RELIC_ITEM_CONFIG[x.id] && canPrintManufactureItem(x.id));
 export const PAYMENT_MATERIALS = items.items.filter(x => x.type === 'material').map(x => x.id);
@@ -52,15 +53,19 @@ export class PrintingOrder {
     return this.quantity > 0 && this.prices.length > 0 &&
       this.cost.every(c=>this.items.accessibleCount(c.itemId)>=c.count);
   }
-  pay(): 'ok'|'reward'|'short'|'full'|'invalid' {
+  get waiverAvailable(): boolean { return godfatherCardAvailable(this.session); }
+  pay(useWaiver = false): 'ok'|'reward'|'short'|'full'|'invalid' {
     if (this.settled || this.delivered || !this.itemId || !this.canPrint(this.itemId) || !this.quantity || !this.prices.length) return 'invalid';
-    if (!this.canPay) return 'short';
+    const waive = useWaiver && this.waiverAvailable;
+    if (!waive && !this.canPay) return 'short';
     // 每连续三笔真实成交发一根毛；赠礼与成品同档提交。失败不改变成交次数。
     const reward = this.rewardProgress === 2;
     const owned = this.session.outOfRun.owned;
     const before = owned[PRINT_RELIC];
     if (reward) owned[PRINT_RELIC] = (before ?? 0) + 1;
-    if (!this.crafting.print(this.cost,this.itemId,this.quantity)) {
+    const cost = waive ? [] : this.cost;
+    if (waive) consumeGodfatherCard(this.session);
+    if (!this.crafting.print(cost,this.itemId,this.quantity)) {
       if (reward) {
         if (before === undefined) delete owned[PRINT_RELIC];
         else owned[PRINT_RELIC] = before;

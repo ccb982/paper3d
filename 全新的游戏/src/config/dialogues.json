@@ -464,66 +464,53 @@
       "start": "n1",
       "nodes": {
         "n1": {
-          "text": "年轻人，能在废土上把船养这么亮，有点本事。",
-          "choices": [
-            {
-              "text": "您过奖了。",
-              "next": "n2"
-            },
-            {
-              "text": "您想要什么？",
-              "next": "n3"
-            },
-            {
-              "text": "（警惕）",
-              "next": "n4"
-            }
-          ]
+          "text": "哎，我记得我旅游的时候没把维维美带来啊。",
+          "next": "n2"
         },
         "n2": {
-          "text": "江湖不是打打杀杀……是会用祖宗。拿着，两发。",
-          "effects": [
-            {
-              "kind": "item",
-              "id": "zuzong",
-              "count": 2
-            },
-            {
-              "kind": "flag",
-              "key": "met_jiaofu"
-            }
-          ],
-          "end": true
+          "speaker": "维维美",
+          "portrait": "/characters/protagonist/维维美.ftx3.gz",
+          "text": "我根本不认识你。",
+          "next": "n3"
         },
         "n3": {
-          "text": "什么也不要。留一句：别把船开到没有名字的海上。",
-          "effects": [
-            {
-              "kind": "item",
-              "id": "zuzong",
-              "count": 1
-            },
-            {
-              "kind": "flag",
-              "key": "met_jiaofu"
-            }
-          ],
-          "end": true
+          "text": "好的，我的维维美现在居然学会骗人了，还假装不认识我。跟我回去吧。",
+          "next": "n4"
         },
         "n4": {
-          "text": "警惕是好东西。那我们两清——这个当见面礼。",
-          "effects": [
+          "speaker": "维维美",
+          "portrait": "/characters/protagonist/维维美.ftx3.gz",
+          "text": "我还要拯救泰拉。",
+          "next": "n5"
+        },
+        "n5": {
+          "text": "我的维维美居然变得这么厉害，居然会拯救世界了，我好欣慰啊。",
+          "next": "n6"
+        },
+        "n6": {
+          "text": "这张卡你拿着。有什么想吃的、想喝的，一定别亏待自己。",
+          "choices": [
             {
-              "kind": "item",
-              "id": "sugar",
-              "count": 2
-            },
-            {
-              "kind": "flag",
-              "key": "met_jiaofu"
+              "text": "（收下教父的卡，送别教父）",
+              "action": "dismiss",
+              "effects": [
+                {
+                  "kind": "relic",
+                  "id": "godfather_card",
+                  "count": 1
+                },
+                {
+                  "kind": "item",
+                  "id": "sugar",
+                  "count": 100
+                },
+                {
+                  "kind": "flag",
+                  "key": "met_jiaofu"
+                }
+              ]
             }
-          ],
-          "end": true
+          ]
         }
       }
     },

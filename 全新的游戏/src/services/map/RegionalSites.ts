@@ -1,4 +1,5 @@
 import type {Cell,Landform} from './WorldLandforms';
+import {field325Corner} from './TerrainPresets';
 import {openPitLayout} from './OpenPit';
 import type {MineDetail} from './MineBranch';
 import {hash2} from './TerrainNoise';
@@ -10,6 +11,7 @@ export interface RegionalSite {
   kind:DeviceKind; index:number; y:number;
   // Forward unit vector in world space. For a beacon, reach ends on the far bank.
   dx:number; dz:number; reach:number; bankPost?:boolean; crossRail?:boolean;
+  hopper?:{dx:number;dz:number};
 }
 type Layout=Map<number,RegionalSite> & { reserved:Set<number>;extras:Map<number,MineDetail> };
 const cache=new WeakMap<readonly Cell[],Layout>();
@@ -26,8 +28,13 @@ export function regionalSites(cells:readonly Cell[],span:number,key:RegionName,s
   const existing=cache.get(cells);
   if(existing)return existing;
   const out:Layout=Object.assign(new Map<number,RegionalSite>(),{reserved:new Set<number>(),extras:new Map<number,MineDetail>()});
+  // A special corner replaces a whole 60 m chunk after planning. Exclude
+  // its area before ranking any multi-tile court, hoist or rail siding.
+  const special=kind==='abyss'||kind==='karst'?field325Corner(seed,rx,rz):null;
+  const available=(i:number)=>!special||Math.floor(i%span/15)!==special.cx-4*rx||
+    Math.floor(i/(15*span))!==special.cz-4*rz;
   if(kind==='abyss'&&key==='rim'){
-    const pit=openPitLayout(cells,span,seed,rx,rz);
+    const pit=openPitLayout(cells,span,seed,rx,rz,available);
     for(const h of pit.heads)out.set(h.index,h);
     out.extras=pit.extras;
   }
@@ -42,7 +49,7 @@ export function regionalSites(cells:readonly Cell[],span:number,key:RegionName,s
     // A wet gorge flags the entire bank as potential loot sites. Use a
     // single corner post there, leaving the tile centre and all approaches free.
     const bank=key==='iberia',alpine=key==='kjerag';
-    if(x<3||z<3||x>=span-3||z>=span-3||!open(c,y,bank,alpine))continue;
+    if(!available(i)||x<3||z<3||x>=span-3||z>=span-3||!open(c,y,bank,alpine))continue;
     if(key==='victoria' && c.surface!=='turf')continue;
     if(key==='kjerag' && (c.surface==='trail'||c.surface==='frost'))continue;
     const quadrant=Number(x>=span/2)+2*Number(z>=span/2);
@@ -89,8 +96,8 @@ export function regionalSites(cells:readonly Cell[],span:number,key:RegionName,s
         if(key==='leithanien'){
           // Fit the entire circular inlay on one level. All nine tiles are
           // reserved in world space, even when a chunk edge bisects it.
-          if([-1,1].some(s=>[0,1,2].some(j=>{
-            const tile=cells[i+j*f+s*r];return !open(tile,y)||tile.height!==y;
+          if([-1,0,1].some(s=>[0,1,2].some(j=>{
+            const index=i+j*f+s*r,tile=cells[index];return !available(index)||!open(tile,y)||tile.height!==y;
           })))continue;
           score+=Math.min(1,Math.max(cells[i-2*f].height,cells[i-3*f].height)-y)*.8;
         }

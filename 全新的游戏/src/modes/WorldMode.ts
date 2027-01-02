@@ -1441,7 +1441,7 @@ export class WorldMode implements IGameMode {
       bullets: this.bullets,
       // ★ 全部子弹池（地形兜底扫掠用；玩家/友军/敌方弹走同一条判据）
       allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts, this.turretBullets],
-      onGroundBreach:(x,z)=>this.regional?.breach(x,z),
+      onGroundBreach:p=>this.regional?.breach(p.x,p.z,p.y),
       onSnowContact:(a,b,impact)=>this.regional?.snowContact(a,b,impact),
       onSceneContact: (from,to) => {
         this.landingFire.fires.touch(from,to);

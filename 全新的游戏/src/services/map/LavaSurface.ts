@@ -106,6 +106,9 @@ export class LavaSurface{
     const mat=new T.ShaderMaterial({fog:true,uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),clock:{value:0}},
       vertexShader,fragmentShader,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
     this.mesh=new T.Mesh(g,mat);this.mesh.name='汐斯塔 · 流动熔岩';
+    // Draw the opaque lava immediately after the snow. Hidden terrain can
+    // fail depth testing before its more expensive substrate shader runs.
+    this.mesh.renderOrder=-3;
     g.boundingSphere=new T.Sphere();
   }
   private floor(a:LavaCell){

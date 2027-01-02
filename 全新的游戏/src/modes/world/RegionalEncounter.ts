@@ -19,8 +19,8 @@ interface World extends Pick<DisasterWorld,'swarm'|'entities'|'player'|'chunks'|
 type Point={x:number;y:number;z:number};
 type State=ReturnType<typeof initial>;
 interface Device extends ReturnType<typeof buildFixture>,Point {
-  focus?:FxStudioHandle; practice:number; cx:number; cz:number; guided:boolean;
-  t:RegionalSite; s:State; body?:number; hold:number; side:number; beat:number;
+  id:string; focus?:FxStudioHandle; practice:number; cx:number; cz:number; guided:boolean;
+  t:RegionalSite; s:State; body?:number; truck?:number; hold:number; side:number; beat:number;
 }
 const initial=()=>({active:0,cool:0,rest:0,spent:false,direction:0,fuel:24,mode:0,armed:0});
 const distance2=(a:Point,b:Point)=>(a.x-b.x)**2+(a.z-b.z)**2;
@@ -58,7 +58,7 @@ export class RegionalEncounter {
       this.cover=new SnowSurface(w.raster,w.scene,(cx,cz)=>w.chunks.snowLighting(cx,cz));
     }
   }
-  breach(x:number,z:number){return this.volcano.breach(x,z);}
+  breach(x:number,z:number,hitY?:number){return this.volcano.breach(x,z,hitY);}
   step(p:Point){this.effects.powder(p);}
   snowContact(a:Point,b:Point,impact:boolean){
     const p=this.w.raster.snow.shoot(a,b,impact);
@@ -74,6 +74,7 @@ export class RegionalEncounter {
   private detach(d:Device){
     this.effects.detach(d);
     if(d.body!==undefined)this.w.host.destroyGround(d.body);
+    if(d.truck!==undefined)this.w.host.destroyGround(d.truck);
     releaseFixture(d.root);
   }
   private collider(d:Device){
@@ -103,9 +104,13 @@ export class RegionalEncounter {
         seen.add(id);
         if(this.live.has(id))continue;
         const s=this.memory.get(id)??initial();
-        const d:Device={...buildFixture(t),t,s,x,y,z,hold:0,side:0,beat:0,practice:0,cx:0,cz:0,guided:false};
+        const d:Device={...buildFixture(t),id,t,s,x,y,z,hold:0,side:0,beat:0,practice:0,cx:0,cz:0,guided:false};
         d.root.position.set(x,y,z);
         this.collider(d);
+        if(t.hopper){
+          const {dx,dz}=t.hopper;
+          d.truck=this.w.host.createPropBody?.(x+dx*8,y+.9,z+dz*8,1,1.8,{hz:1.31,yaw:Math.atan2(dx,dz)})??undefined;
+        }
         this.live.set(id,d);
         this.w.scene.add(d.root);
       }
@@ -274,6 +279,7 @@ export class RegionalEncounter {
       case 'cart':case 'winch':s.spent=true;s.active=1.2;this.collider(d);break;
       case 'fan':this.effects.cue(d,'rim-dust',0,.58,.62,1.8);s.active=10;s.cool=18;w.notice('回程标记在'+direction(t.dx,t.dz)+'侧',3);break;
     }
+    this.memory.set(d.id,s);
     this.prompt='';this.target=undefined;
     return true;
   }

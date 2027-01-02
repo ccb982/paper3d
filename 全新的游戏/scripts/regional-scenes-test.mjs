@@ -6,6 +6,7 @@ import {landformForChunk} from './src/services/map/WorldLandforms';
 import {regionFor,regionNames} from './src/services/map/RegionStyle';
 import {groupByKey} from './src/services/map/TileGroups';
 import {generateChunk} from './src/services/map/ChunkGenerator';
+import {is325Chunk} from './src/services/map/TerrainPresets';
 import {routePlan} from './src/services/map/LandformRoutes';
 import {regionalSites} from './src/services/map/RegionalSites';
 import {buildTileRenderConfig} from './src/services/map/TileRenderConfig';
@@ -13,10 +14,12 @@ import {assembleArchitecture} from './src/services/map/decor/RegionalArchitectur
 import {deviceBatches} from './src/services/map/decor/RegionalFixtures';
 import {InteriorBatch} from './src/services/map/decor/InteriorBatch';
 import {RegionalEncounter} from './src/modes/world/RegionalEncounter';
+import {attackInterval,queryFinalStats} from './src/services/combat/FinalStats';
+import {effectSystem} from './src/services/combat/EffectSystem';
 import {SceneFirePool} from './src/services/fx/SceneFirePool';
 
 const coverage=new Set(),devices=new Set(),structures=new Set(),samples=new Set();
-let mines=0,clocks=0;
+let mines=0,clocks=0,pits=0,courts=0;
 const seed=417;
 for(let rx=-10;rx<=10;rx++)for(let rz=-9;rz<=9;rz++){
   const reg=landformForChunk(seed,rx*4,rz*4,15);
@@ -24,6 +27,35 @@ for(let rx=-10;rx<=10;rx++)for(let rz=-9;rz<=9;rz++){
   const key=regionFor(reg.kind,reg.hasRiver);
   const data=routePlan(seed,rx,rz,60,reg);
   const plan=regionalSites(data.cells,60,key,seed,rx,rz,reg.kind);
+  const special=i=>is325Chunk(seed,rx*4+Math.floor(i%60/15),rz*4+Math.floor(i/900),2);
+  if(reg.kind==='abyss'){
+    pits++;assert.equal(key,'rim');
+    const lifts=[...plan.values()].filter(s=>s.kind==='pithead');
+    assert.ok(lifts.length>=2&&lifts.length<=4);
+    for(const d of lifts){
+      const edge=data.cells[d.index+d.dx+60*d.dz];
+      assert.ok(d.y-edge.height>=d.reach&&d.reach>=2&&data.access[d.index]);
+      assert.ok(!data.cells[d.index].chest&&!special(d.index)&&!special(d.index+d.dx+60*d.dz));
+    }
+    const ore=[...plan.extras].filter(([,s])=>s.part==='ore');
+    assert.equal(ore.length,7);
+    for(const [i,t] of plan.extras){
+      const c=data.cells[i];
+      assert.ok(!special(i)&&!c.chest&&c.surface!=='trail'&&c.cap===undefined);
+      if(t.part==='ore')assert.ok(data.access[i]&&c.height<-14,'unreachable ore '+[rx,rz,i]);
+    }
+  }
+  if(reg.kind==='karst'){
+    assert.equal(key,'leithanien');
+    for(const d of plan.values())if(d.kind==='leithanien'){
+      courts++;
+      for(let u=-1;u<=1;u++)for(let v=0;v<=2;v++){
+        const i=d.index+v*(d.dx+60*d.dz)+u*(d.dz-60*d.dx);
+        assert.equal(data.cells[i].height,d.y);
+        assert.ok(!special(i)&&plan.reserved.has(i)&&!data.cells[i].chest);
+      }
+    }
+  }
   if(reg.deepMine){
     mines++;
     const levels={cart:-18,winch:-30,fan:-42,survey:-6};
@@ -85,7 +117,7 @@ const e={entity:{id:42},position:{x:29,y:0,z:34},lifeState:'active',camp:'enemy'
 let site,body=0;
 const hosts=new Set(),fires=new SceneFirePool();
 const levels=new Uint8Array(3600);
-const world={scene,player:{position:p},host:{
+const world={scene,player:{position:p,hp:100,maxHp:100,attackSpeed:0},host:{
   createPropBody(){hosts.add(++body);return body},destroyGround(id){assert.ok(hosts.delete(id))}},
   entities:{fillBasesInto(out){out.length=0;out.push(e)}},swarm:{count:0,pool:{count:0}},
   raster:{getChunkData(a,b){if(!a&&!b)return {regionalSites:[site],levels}},surfaceHeightAt:()=>0,canApproach:()=>true},
@@ -104,6 +136,18 @@ for(const kind of devices){
     p.x=29;p.z=31;a.scan(.6,true);assert.equal(e.terrainTempo,1.2);
     a.scan(8.1,true);assert.equal(e.terrainTempo,1);
     p.x=31;a.scan(12.1,true);a.scan(.6,true);assert.equal(e.terrainTempo,.8);
+    const player=world.player;
+    p.x=30;p.z=34.88;a.scan(1.7,true);
+    p.x+=.6;a.scan(.5,true);a.scan(1.4,true);assert.equal(player.attackSpeed,0);
+    player.airborne=true;a.scan(1.5,true);player.airborne=false;
+    a.scan(1.6,true);a.scan(1,false);a.scan(2.99,true);assert.equal(player.attackSpeed,0);
+    a.scan(.02,true);assert.equal(player.attackSpeed,20);assert.equal(player.effects.length,1);
+    assert.equal(attackInterval(queryFinalStats(player),.9),.75);
+    effectSystem.tickEntity(player,30.01);assert.equal(player.attackSpeed,0);
+    a.scan(30.01,true);assert.equal(player.attackSpeed,0); // still resting
+    p.z=36.5;a.scan(30,true);p.z=34.88;a.scan(3,true);assert.equal(player.attackSpeed,20);
+    a.leave();a.scan(.2,true);assert.equal([...a.live.values()][0].s.rest,59.8);
+    effectSystem.tickEntity(player,30.01);
   }else if(kind==='aegir'){
     a.scan(1.1,true);e.position.x+=.5;a.scan(.15,true);assert.equal(d.s.mode,1);
   }else if(kind==='siesta'){
@@ -117,6 +161,12 @@ for(const kind of devices){
   }else{
     assert.ok(a.prompt&&a.interact(),kind);
     a.scan(.2,true);
+    if(kind==='pithead'){
+      const bottom=d.part.position.y;assert.ok(bottom<-7&&d.heat.visible);
+      a.scan(3.5,true);assert.ok(d.part.position.y>2&&d.heat.scale.y<3&&!a.interact());
+      a.scan(5.4,true);assert.ok(d.part.position.y<-7&&!a.interact());
+      a.scan(3,true);assert.ok(a.interact());
+    }
     if(kind==='victoria')assert.ok(notes.at(-1).includes('敌军'));
     if(kind==='rim'||kind==='survey')assert.ok(notes.at(-1).includes('东'));
     if(kind==='columbia')assert.equal(hits.length,1);
@@ -133,7 +183,7 @@ for(const kind of devices){
   }
   a.dispose();assert.equal(e.terrainTempo,1);assert.equal(scene.children.length,0);assert.equal(hosts.size,0);
 }
-console.log('PASS regional scenes',{regions:coverage.size,architecture:structures.size,devices:devices.size,mines,clocks});
+console.log('PASS regional scenes',{regions:coverage.size,architecture:structures.size,devices:devices.size,mines,pits,courts,clocks});
 `;
 const out=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',
 format:'esm',loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},write:false});

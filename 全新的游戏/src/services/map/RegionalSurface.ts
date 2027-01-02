@@ -42,6 +42,16 @@ export const REGIONAL_SURFACE_GLSL=/* glsl */ `
         // Exposed iron in the broken bank, not a collectible.
         s.lch.xy+=k*vec2(.027,.018)*max(0.,a.g);
         s.wet=k*.29*smoothstep(.11,.56,a.g);
+        // Long, pinched seams exposed by the low benches of the open pit.
+        // Follow absolute elevation so they continue across chunk cuts.
+        if(wall&&w.y<-.5){
+          float vein=sin(.53*w.y+.68*sin(.143*w.x+.17*w.y)+.54*strata+.23*a.g);
+          float seam=smoothstep(.52,.98,vein)*smoothstep(-.25,.25,strata+.18*a.g);
+          float ore=k*smoothstep(.5,8.,-w.y);
+          s.lch.x+=ore*(.034*vein-.087*seam-.054*smoothstep(15.,43.,-w.y));
+          s.lch.y+=ore*(.039*seam-.012*vein);
+          s.wear=ore*seam*.62;
+        }
       }else if(coat==${layer('litter')}&&!wall){
         float seeds=smoothstep(.36,.79,a.g)*k;
         s.lch.x+=.048*seeds;
@@ -122,12 +132,18 @@ export const REGIONAL_SURFACE_GLSL=/* glsl */ `
         s.lch.x+=.08*k*rim;
       }
     }else if(uRegion==${region('leithanien')}&&coat==${layer('limestone')}){
-      // Small natural mica and ochre veins echo the brass at the organ.
-      // No independent pulses: the keys own the only rhythm in this region.
+      // Flecks of amethyst in the cliff pick up a sparse moving glint.
+      // Keep the readable geometric lines inside the instrument's own court.
       float mica=smoothstep(.18,.62,a.g)*k;
       s.wear=.65*mica;
       s.lch.xyz+=vec3(.035,.059,-.028)*mica;
-      if(wall&&id==19)s.lch.x-=.13*k;
+      if(wall){
+        float facet=smoothstep(.16,.47,-a.g)*smoothstep(.18,.68,strata+.53);
+        float glint=smoothstep(.38,1.,sin(w.x*.61+w.y*1.04+strata*1.7-uTime*.76));
+        s.glow+=k*facet*glint*vec3(.107,.047,.178);
+        s.wet+=.24*k*facet;
+        if(id==19)s.lch.x-=.13*k;
+      }
     }else if(uRegion==${region('iberia')}){
       float damp=wall?1.-smoothstep(-8.05,-6.48,w.y+.33*strata):
         max(lip*(.84+.14*strata),id==12?.54:.39*max(0.,a.g));

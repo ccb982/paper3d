@@ -8,6 +8,15 @@ import type { RelicItemConfig } from '../core/Session';
 
 export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
 
+  godfather_card: {
+    id: 'godfather_card',
+    name: '教父的卡',
+    rarity: 5,
+    description: '教父留下的卡。每天可以选择抵消一次 NPC 交互产生的物资消耗（例如召唤 ZC 的供奉、普瑞印刷的材料费）。',
+    texture: '/characters/protagonist/教父.ftx3.gz',
+    effects: [],
+  },
+
   school_team_badge: {
     id: 'school_team_badge',
     name: '校队证章',
@@ -23,11 +32,11 @@ export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
     id: 'theresa_blessing',
     name: '特雷西娅的祝福',
     rarity: 6,
-    description: '特雷西娅留给你的祝福。每日全属性 +12%（每多一件再 +2%），每秒回复 3 点生命（每多一件再 +1）。',
+    description: '特雷西娅——魔王本人的祝福。仿照魔王的黑冠，但力量远在其上：每日全属性 +20%（每多一件再 +4%），每秒回复 5 点生命（每多一件再 +2）。',
     texture: '/characters/protagonist/寒哥.ftx3.gz',
     effects: [
-      { type: 'stat_multiplier', perDay: 1.12, perDayStep: 0.02, scope: 'all' },
-      { type: 'regen', base: 3, perCopy: 1 },
+      { type: 'stat_multiplier', perDay: 1.2, perDayStep: 0.04, scope: 'all' },
+      { type: 'regen', base: 5, perCopy: 2 },
     ],
   },
   black_crown: {

@@ -16,11 +16,11 @@ function crystal(b:InteriorBatch,x:number,y:number,z:number,r:number,h:number){
 // the rising notes in the inner stave trace the rhythm of the two pedals.
 export function recitalCourt(a:InteriorBatch,ring:InteriorBatch){
   a.frame(0,0,COURT);
-  a.annulus(.022,0,3.54,plum);
+  a.annulus(.022,2.944,3.54,plum);
   a.annulus(.029,3.396,3.49,gold);
   a.annulus(.032,3.18,3.342,0x806477);
   a.annulus(.034,3.12,3.17,light);
-  a.annulus(.031,0,2.944,0x50405f);
+  a.annulus(.031,1.306,2.944,0x50405f);
   a.annulus(.041,2.77,2.906,brass);
   a.annulus(.052,2.814,2.855,ivory);
   // Large segments of quiet, worn stone rather than a repeating ground stamp.
@@ -42,7 +42,7 @@ export function recitalCourt(a:InteriorBatch,ring:InteriorBatch){
     }
     a.ribbon(x*1.68,z*1.68,x*2.12,z*2.12,.071,.113,.015,violet);
   }
-  a.annulus(.059,0,1.396,plum);
+  a.annulus(.059,1.03,1.396,plum);
   a.annulus(.072,1.24,1.306,gold);
   a.annulus(.082,1.153,1.191,light);
   a.annulus(.068,0,1.03,0x826b84);
@@ -51,8 +51,7 @@ export function recitalCourt(a:InteriorBatch,ring:InteriorBatch){
       a.ribbon(.618*s,0,0,.99*d,.088,.089,.034,light);
       a.ribbon(.33*s,0,0,.54*d,.09,.063,.029,violet);
     }
-    a.ribbon(.19*s,0,0,.41,.098,.28,.015,ivory);
-    a.ribbon(.19*s,0,0,-.41,.098,.28,.015,ivory);
+    a.ribbon(0,0,0,.34*s,.098,.362,.005,ivory);
     for(const front of [-1,1]){
       const x=s*2.93,z=front*1.73,h=front<0?1.49:.89;
       a.top(x,.069,z,1.16,1.16,'shade');

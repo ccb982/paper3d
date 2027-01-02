@@ -4,8 +4,8 @@
     "formatVersion": 1,
     "runtimeAbi": 7,
     "coreHash": "a56c5666eca7db6b8fec157c3f3413051bea97219ad768d36a69f32bbf3f16ef",
-    "revision": "4b071931d66671756a1467238b5a77f1ea48581256571fb930110efcca1ed8fb",
-    "projectChecksum": "03d1af5b",
+    "revision": "5b209a0b1f1afedf3a7c0477e10b85d7e3dfba2779e2231421633e92e5b5e564",
+    "projectChecksum": "6b64f0ff",
     "requiredFeatures": [
       "procedural-groups",
       "shared-cloud",
@@ -7551,10 +7551,10 @@
             "muted": false,
             "overrides": {
               "color": "#ffde9a",
-              "opacity": 0.91,
+              "opacity": 0.59,
               "shape": 1,
               "width": 0.19,
-              "power": 1.21,
+              "power": 1.04,
               "fractal": 0.09
             }
           },
@@ -7570,10 +7570,10 @@
             "muted": false,
             "overrides": {
               "color": "#d7adff",
-              "opacity": 0.71,
+              "opacity": 0.51,
               "shape": 1,
               "width": 0.38,
-              "power": 1.11,
+              "power": 1.01,
               "fractal": 0.21
             }
           },
@@ -7589,7 +7589,7 @@
             "muted": false,
             "overrides": {
               "color": "#fff2c4",
-              "opacity": 0.83,
+              "opacity": 0.69,
               "count": 16,
               "shape": 0.61,
               "width": 0.19,

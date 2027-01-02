@@ -5,14 +5,14 @@ import {hash2} from './TerrainNoise';
 
 // A bench, headframe and ore face are all selected on the completed 240 m
 // route plan. Keep the switchbacks and the original abyss loot sites intact.
-export function openPitLayout(cells:readonly Cell[],n:number,seed:number,rx:number,rz:number){
+export function openPitLayout(cells:readonly Cell[],n:number,seed:number,rx:number,rz:number,available:(i:number)=>boolean){
   const heads:RegionalSite[]=[],extras=new Map<number,MineDetail>();
   const cranes:Array<RegionalSite & {score:number}>=[],ore:Array<{i:number;score:number}>=[];
   const clear=(c:Cell)=>!c.chest&&!c.stair&&!c.exterior&&c.cap===undefined&&c.surface!=='water'&&c.surface!=='trail';
   const apart=(i:number,j:number)=>Math.hypot(i%n-j%n,Math.floor(i/n)-Math.floor(j/n));
   for(let z=3;z<n-3;z++)for(let x=3;x<n-3;x++){
     const i=x+z*n,c=cells[i],y=c.height;
-    if(!clear(c))continue;
+    if(!available(i)||!clear(c))continue;
     const bias=hash2(rx*n+x,rz*n+z,seed+3493);
     if(y<-14){
       const rise=Math.max(cells[i-1].height,cells[i+1].height,cells[i-n].height,cells[i+n].height)-y;
@@ -23,7 +23,7 @@ export function openPitLayout(cells:readonly Cell[],n:number,seed:number,rx:numb
     for(const [dx,dz] of [[1,0],[0,1],[-1,0],[0,-1]]){
       const f=dx+n*dz,r=dz-n*dx;
       const drop=y-cells[i+f].height;
-      if(drop<2||cells[i+f].surface==='trail'||cells[i+2*f].height>y-2)continue;
+      if(!available(i+f)||!available(i-f)||drop<2||cells[i+f].surface==='trail'||cells[i+2*f].height>y-2)continue;
       if(!clear(cells[i-f])||Math.abs(cells[i-f].height-y)>.5)continue;
       const side=Number(cells[i+r].height===y)+Number(cells[i-r].height===y);
       cranes.push({kind:'pithead',index:i,y,dx,dz,reach:Math.min(drop,16),
@@ -44,7 +44,7 @@ export function openPitLayout(cells:readonly Cell[],n:number,seed:number,rx:numb
       let length=0;
       for(let j=1;j<=4;j++){
         const X=index%n+j*ax,Z=Math.floor(index/n)+j*az,k=Z*n+X;
-        if(X<1||X>=n-1||Z<1||Z>=n-1||!clear(cells[k])||cells[k].height!==y||extras.has(k))break;
+        if(X<1||X>=n-1||Z<1||Z>=n-1||!available(k)||!clear(cells[k])||cells[k].height!==y||extras.has(k))break;
         length++;
       }
       return {ax,az,length};
@@ -55,7 +55,9 @@ export function openPitLayout(cells:readonly Cell[],n:number,seed:number,rx:numb
     const main=tracks.reduce((a,b)=>a.length>=b.length?a:b);
     for(const rail of tracks)for(let j=1;j<=rail.length;j++){
       const {ax,az}=rail;
-      extras.set(index+j*(ax+az*n),{part:'rail',dx:ax,dz:az,hopper:rail===main&&j===2});
+      const hopper=rail===main&&j===2;
+      if(hopper)head.hopper={dx:ax,dz:az};
+      extras.set(index+j*(ax+az*n),{part:'rail',dx:ax,dz:az,hopper});
     }
   }
   ore.sort((a,b)=>b.score-a.score);

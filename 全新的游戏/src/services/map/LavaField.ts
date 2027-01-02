@@ -23,6 +23,7 @@ export class LavaField{
   readonly cells=new Map<number,LavaCell>();
   readonly springs:Spring[]=[];
   private obstacles:StaticObstacle[]=[];
+  private reserved=0;
   private bucket=0;
   private sample={} as LavaProfile;
   private pending=new Map<number,LavaCell>();
@@ -42,7 +43,8 @@ export class LavaField{
     if(!c?.landform||c.presetKey!=='impact'||c.groupKey!=='siesta')return NaN;
     const i=Math.floor((x-cx*60)/4)+15*Math.floor((z-cz*60)/4);
     const id=c.blockTypes[i];
-    if(id<10||id===18||id>=21||c.building?.reserved[i]||Number.isFinite(c.caveCap?.[i]))return NaN;
+    if((id!==11&&id!==13&&id!==19&&id!==20)||c.chestSites?.[i]||c.building?.reserved[i]||
+      Number.isFinite(c.caveCap?.[i]))return NaN;
     const y=this.map.surfaceHeightAt(x,z);
     return this.map.underRoof(x,y+.04,z)?NaN:y;
   }
@@ -65,12 +67,19 @@ export class LavaField{
     return Number.isFinite(y)&&!this.blocked(x,z,y)?y:NaN;
   }
   /** Called only after a real player terrain hit committed the new crater. */
-  breach(wx:number,wz:number){
+  breach(wx:number,wz:number,hitY?:number){
     const x=Math.floor(wx),z=Math.floor(wz),u=x+.5,v=z+.5;
     const y=this.bed(u,v);
-    if(!Number.isFinite(y)||this.springs.length>=LAVA.outlets||
+    if(!Number.isFinite(y)||this.springs.length>=LAVA.outlets||this.cells.size>=LAVA.cap||
+       (hitY!==undefined&&Math.abs(hitY-this.map.surfaceHeightAt(wx,wz))>.65)||
        this.map.levelAtWorld(x,z)<LAVA.layers||this.blocked(u,v,y))return false;
-    if(this.springs.some(s=>(s.x-x)**2+(s.z-z)**2<9)||this.cell(x,z))return false;
+    if(this.cell(x,z))return false;
+    let promised=this.cells.size;
+    for(const s of this.springs){
+      if((s.x-x)**2+(s.z-z)**2<9)return false;
+      if(!this.cell(s.x,s.z))promised++;
+    }
+    if(promised>=LAVA.cap)return false;
     this.springs.push({x,z,bed:y,age:0});
     this.pulse(u,y,v,'pressure');return true;
   }
@@ -95,8 +104,8 @@ export class LavaField{
       if(!a){
         if(this.cells.size>=LAVA.cap)continue;
         a=this.create(s.x,s.z,y);this.cells.set(key(s.x,s.z),a);
-        this.pulse(x,y,z,'eruption');
       }
+      if(s.age===LAVA.delay)this.pulse(x,y,z,'eruption');
       a.volume=Math.min(LAVA.maxDepth,a.volume+LAVA.rate*dt);a.heat=1;
     }
   }
@@ -111,7 +120,7 @@ export class LavaField{
       const dx=axes[i],dz=axes[i+1],tx=x+dx,tz=z+dz;
       const id=key(tx,tz);
       let b=this.cells.get(id)??this.pending.get(id);
-      if(!b&&this.cells.size+this.pending.size>=LAVA.cap)continue;
+      if(!b&&this.cells.size+this.pending.size+this.reserved>=LAVA.cap)continue;
       const bed=b?.bed??this.bed(tx+.5,tz+.5);
       if(!Number.isFinite(bed)||bed>a.bed+.48||bed<a.bed-1.25)continue;
       const head=a.bed+a.volume;
@@ -144,6 +153,9 @@ export class LavaField{
       a.bed=this.bed(a.x+.5,a.z+.5);
       if(!Number.isFinite(a.bed))this.cells.delete(id);
     }
+    // Do not let an older tongue consume the slot promised to a warned outlet.
+    this.reserved=0;
+    for(const s of this.springs)if(!this.cell(s.x,s.z))this.reserved++;
     for(const a of this.cells.values())this.flux(a);
     for(const [id,a] of this.pending)this.cells.set(id,a);
     this.pending.clear();

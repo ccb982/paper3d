@@ -34,8 +34,8 @@ export class VolcanicEncounter{
     this.day=w.raster.snow?.run;
     this.field=new LavaField(w.raster,(x,y,z,kind)=>this.effects.vent(x,y,z,kind));
   }
-  breach(x:number,z:number){
-    const opened=this.field.breach(x,z);
+  breach(x:number,z:number,hitY?:number){
+    const opened=this.field.breach(x,z,hitY);
     if(opened&&this.field.springs.length===1)this.w.notice('火山岩层开裂 · 岩浆会向低处流动',2.4);
     return opened;
   }

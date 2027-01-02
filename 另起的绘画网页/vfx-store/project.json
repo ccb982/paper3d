@@ -6856,10 +6856,10 @@
           "muted": false,
           "overrides": {
             "color": "#ffde9a",
-            "opacity": 0.91,
+            "opacity": 0.59,
             "shape": 1,
             "width": 0.19,
-            "power": 1.21,
+            "power": 1.04,
             "fractal": 0.09
           }
         },
@@ -6875,10 +6875,10 @@
           "muted": false,
           "overrides": {
             "color": "#d7adff",
-            "opacity": 0.71,
+            "opacity": 0.51,
             "shape": 1,
             "width": 0.38,
-            "power": 1.11,
+            "power": 1.01,
             "fractal": 0.21
           }
         },
@@ -6894,7 +6894,7 @@
           "muted": false,
           "overrides": {
             "color": "#fff2c4",
-            "opacity": 0.83,
+            "opacity": 0.69,
             "count": 16,
             "shape": 0.61,
             "width": 0.19,

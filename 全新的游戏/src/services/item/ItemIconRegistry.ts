@@ -95,6 +95,7 @@ const FTX_ICON_SOURCES: Record<string, string> = {
   // 遗物（抽卡/遗物查看与背包同一条"服务 + 播放"管线的回退）：
   black_crown: '/fx/魔王的黑冠.ftx3.gz',
   school_team_badge: '/characters/protagonist/鹰叫王子.ftx3.gz',
+  godfather_card: '/characters/protagonist/教父.ftx3.gz',
   theresa_blessing: '/characters/protagonist/寒哥.ftx3.gz',
   gravel_love: '/fx/砾小姐的爱.ftx3.gz',
   zuzong_launcher: '/fx/祖宗发射器.ftx3.gz',
