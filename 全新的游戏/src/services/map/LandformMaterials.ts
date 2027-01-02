@@ -1,4 +1,5 @@
 import type { Surface, Landform } from './WorldLandforms';
+import { regionFor } from './RegionStyle';
 import { getTestGroup } from './TileGroups';
 import { vnoise } from './TerrainNoise';
 import {
@@ -16,8 +17,8 @@ const tiles: Record<Exclude<Surface, 'lowland'>, TileDef> = {
 };
 
 /** 同一山脉共用调色板。原先每 60 米随机转色会把积雪切成多种颜色。 */
-export function landformGroup(kind: Landform): string {
-  return getTestGroup() ?? (kind === 'ruins' || kind === 'impact' ? 'ashen' : kind === 'river' || kind === 'lakeIsles' ? 'overgrown' : 'foundation');
+export function landformGroup(kind: Landform,wet=false): string {
+  return getTestGroup() ?? regionFor(kind,wet);
 }
 
 export function landformTile(surface: Surface, seed: number, x: number, z: number): TileDef {

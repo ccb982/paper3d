@@ -1,4 +1,5 @@
 import type { Cell } from '../WorldLandforms';
+import type { MineDetail } from '../MineBranch';
 import { hash2 } from '../TerrainNoise';
 
 /** 0..3 = 北、东、南、西。每个房间按世界坐标取同一套配色和家具朝向。 */
@@ -12,7 +13,13 @@ export interface InteriorTile {
   walls: WallBay[];
   hallAxes?: { back: number; upper: number };
 }
+export interface Facade {
+  index:number; face:number; bottom:number; top:number; opening?:number;
+  corner:boolean; middle:boolean;
+}
 export interface BuildingPlan {
+  facades?:Facade[];
+  shafts?:Array<MineDetail & {index:number; y:number}>;
   reserved: Uint8Array;
   tiles: InteriorTile[];
 }
@@ -34,12 +41,29 @@ export function planBuildingTile(plan: BuildingPlan | undefined, cells: readonly
     const x = i % span + dx;
     return x < 0 || x >= span ? undefined : cells[i + dz*span + dx];
   };
+  if(c.mine) {
+    plan ??= {reserved:new Uint8Array(side*side),tiles:[]};
+    plan.reserved[local]=1;
+    (plan.shafts??=[]).push({...c.mine,index:local,y:c.height});
+    return plan;
+  }
   const brick = c.roofMaterial === 'brick';
   // 留出门外一格，避免大株植物和晶簇从门口穿入；院落和普通岩洞照常散布。
   if (!brick && c.surface !== 'castleBrick' && !c.stair &&
       !sides.some(([dx,dz]) => door(at(dx,dz)))) return plan;
   plan ??= { reserved: new Uint8Array(side*side), tiles: [] };
   plan.reserved[local] = 1;
+  if (!c.stair && (brick || c.surface==='castleBrick')) {
+    const top=c.cap??c.height;
+    for(let face=0;face<4;face++){
+      const [dx,dz]=sides[face], n=at(dx,dz);
+      if(!n||n.stair||n.surface==='castleBrick'||n.cap!==undefined||top-n.height<3)continue;
+      const a=at(-dz,dx),b=at(dz,-dx);
+      const end=(cell?:Cell)=>!cell?.roofMaterial&&cell?.surface!=='castleBrick';
+      (plan.facades??=[]).push({index:local,face,top,bottom:n.height,opening:c.ceiling,
+        corner:end(a)||end(b),middle:!!a?.roofMaterial&&!!b?.roofMaterial});
+    }
+  }
   if (!brick) return plan;
 
   const t: InteriorTile = {

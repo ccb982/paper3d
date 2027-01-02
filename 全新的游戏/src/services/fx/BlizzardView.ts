@@ -14,7 +14,7 @@ import { winter, winterRange, winterSky, squall } from '../render/BlizzardWeathe
 import type { Visibility } from '../visibility';
 
 /** Two world-space volumes re-centred in the vertex shader. No per-flake CPU updates. */
-function snowField(){
+export function createBlizzardSnow(){
   const count=MOBILE_RUNTIME?2700:8500;
   const g=new THREE.BufferGeometry(),pos=new Float32Array(count*3);
   for(let i=0;i<pos.length;i++)pos[i]=hash2(i,5,317);
@@ -109,7 +109,7 @@ function iceField(){
 }
 
 export class BlizzardView {
-  private readonly snow=snowField();
+  private readonly snow=createBlizzardSnow();
   private readonly drifts:BlowingSnow;
   private readonly ice=iceField();
   private readonly dummy=new THREE.Object3D();

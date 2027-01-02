@@ -47,6 +47,8 @@ export interface InputActions {
   };
   /** ★ 按住状态（持续，非消费式；长按语义用——如按住跳跃=连跳、按住攻击=持续发射） */
   held: {
+    /** Slow and steady on snow or ice. Touch uses the stick magnitude. */
+    walk?: boolean;
     attack: boolean;
     jump: boolean;
     interact: boolean;

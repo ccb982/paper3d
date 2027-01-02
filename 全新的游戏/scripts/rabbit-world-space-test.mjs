@@ -78,14 +78,22 @@ try{
     m.update(1/60);
     const result=!!document.querySelector('.bf-result');
     document.querySelector('.bf-result button').click();
-    await new Promise(r=>setTimeout(r,50));
+    await new Promise(r=>setTimeout(r,600));
     const {renderManager}=await import('/src/services/render/RenderManager.ts');
-    return {before,after:count(),beforeMask,afterMask:maskCount(),maskClaim:m.session.story.flags.rabbit_field_bonus_claimed===1,result,space:!!m.activeSpace,shell:!!document.querySelector('.bf-shell'),
-      paused:renderManager.clockPaused,locked:m.player.controlLocked,
+    const dialogueActive=m.dialogue.isActive;
+    const dialogueLine=document.querySelector('.dv-line')?.innerText?.trim() ?? '';
+    const out={before,after:count(),beforeMask,afterMask:maskCount(),maskClaim:m.session.story.flags.rabbit_field_bonus_claimed===1,result,space:!!m.activeSpace,shell:!!document.querySelector('.bf-shell'),
+      paused:renderManager.clockPaused,locked:m.player.controlLocked,dialogueActive,dialogueLine,
       canvasBody:m.renderer.domElement.parentElement===document.body,
       flag:m.session.story.flags.rabbit_field_cleared===1};
+    if(dialogueActive){m.dialogue.advance();}
+    await new Promise(r=>setTimeout(r,50));
+    out.lockedAfter= m.player.controlLocked;
+    return out;
   });
-  assert.ok(reward.result&&reward.afterMask===reward.beforeMask+1&&reward.maskClaim&&reward.after===reward.before+1&&!reward.space&&!reward.shell&&!reward.paused&&!reward.locked&&reward.canvasBody&&reward.flag,JSON.stringify(reward));
+  assert.ok(reward.result&&reward.afterMask===reward.beforeMask+1&&reward.maskClaim&&reward.after===reward.before+1&&!reward.space&&!reward.shell,JSON.stringify(reward));
+  assert.ok(reward.dialogueActive&&reward.dialogueLine.includes('super~big~cup!!!'),JSON.stringify(reward));
+  assert.ok(!reward.paused&&!reward.lockedAfter&&reward.canvasBody&&reward.flag,JSON.stringify(reward));
   const equip=await page.evaluate(async()=>{
     const m=window.__ppMode(),im=m.itemManager;
     let loc;

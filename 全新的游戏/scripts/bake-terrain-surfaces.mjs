@@ -1,6 +1,7 @@
 // 离线绘制地表数据层。node scripts/bake-terrain-surfaces.mjs（Node 22.18+）
 // 坐标单位为 1/256 个周期。环绕绘制，2x2 覆盖采样，线性数据，不使用图片载入或颜色管理。
 import { deflateSync } from 'node:zlib';
+import { regionalArt } from './regional-surface-art.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { hash2, vnoise } from '../src/services/map/TerrainNoise.ts';
 import { SURFACE_LAYERS, SURFACE_SIZE } from '../src/services/map/TerrainSurfaceCatalog.ts';
@@ -132,6 +133,7 @@ function pores(count,seed,radius,depth) {
 }
 
 const art = {
+  ...regionalArt({plate,wash,cells,stamp,stroke,shard,scatter,pores,fracture,L,G,N,random,signed,band,dist,smooth,wrap}),
   dirt(){
     plate((x,y,u,v,a,b)=>{
       const pack=wash(u,v,4,16,61), dry=smooth(-.16,.48,a+.36*b);
@@ -279,7 +281,7 @@ function layer(name){
     pixels[2*i]=byte(avg(L)-mean);
     pixels[2*i+1]=byte(avg(G));
   }
-  const dyeStep=['ice','mud','pit'].includes(name)?4:['brick','cement'].includes(name)?8:16;
+  const dyeStep=['ice','mud','pit','basalt','glacier','windpack','nacre','quay'].includes(name)?4:['brick','cement'].includes(name)?8:16;
   const steps=[8,dyeStep];
   for(let i=0;i<pixels.length;i++){
     const d=steps[i%2];

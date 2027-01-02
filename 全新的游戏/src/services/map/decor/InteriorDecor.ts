@@ -1,5 +1,6 @@
 import type { ChunkData } from '../ChunkGenerator';
 import { InteriorBatch } from './InteriorBatch';
+
 import type { InteriorTile } from './InteriorPlan';
 import { homeWall, lantern, bookcase } from './InteriorFurniture';
 

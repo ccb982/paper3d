@@ -22,7 +22,7 @@ const BEAM_RESERVE=4; // Preserve the old visual channel capacity without a sepa
 const EXPLOSION_RESERVE=12;
 // 空爆组的亮焰只占局部画布约六成，让它接近判定半径，不改变伤害计算。
 const BLAST_VISUAL_SCALE=1.6;
-type Slot={id:number;active:boolean;explosion?:boolean;trajectory?:FxStudioSpec['trajectory'];group:THREE.Group;clock:{value:number};seed:{value:number};
+type Slot={id:number;active:boolean;ambient?:boolean;explosion?:boolean;trajectory?:FxStudioSpec['trajectory'];group:THREE.Group;clock:{value:number};seed:{value:number};
   batches:StudioBatch[];plan:Plan|null;definition:StudioGroup|null;randomSeed:number;mobileOnly:boolean;duration:number;rate:number;sustain:boolean;strength:number;surface?:FxStudioSpec['groundSurface'];nextSurface:number;beam?:StudioBeamLayout;space:'billboard'|'ground'|'upright';angle:number;worldExtent:number;};
 const cameraPos=new THREE.Vector3(),yAxis=new THREE.Vector3(0,1,0),zAxis=new THREE.Vector3(0,0,1),xAxis=new THREE.Vector3(1,0,0),rotation=new THREE.Quaternion();
 export class StudioChannel implements FxChannel {
@@ -42,7 +42,7 @@ export class StudioChannel implements FxChannel {
   private readonly merged:StudioMergedBatches;
   private readonly fires:SharedFirePool;
   private arcs?:BallisticTrails;
-  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.builtinSupport=this.catalog.get('support-zone');this.builtinWorldGroups=new Map([...this.catalog].filter(([id])=>id.startsWith('disaster-')||id.startsWith('haimao-')||id==='potato-vortex'));this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
+  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.builtinSupport=this.catalog.get('support-zone');this.builtinWorldGroups=new Map([...this.catalog].filter(([id])=>id.startsWith('disaster-')||id.startsWith('haimao-')||id.startsWith('terrain-')||id==='potato-vortex'));this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
   /** Immutable definitions can be shared across local scene runtimes; live slots never are. */
   get definitionSnapshot():PreparedStudio{return {groups:new Map(this.catalog),spell:this.spellFire,smoke:this.smokeLook};}
   get groups(){return Array.from(this.catalog.values(),g=>({
@@ -125,9 +125,15 @@ export class StudioChannel implements FxChannel {
     const spare=generic+persistent+beams<MAX_RELEASES+BEAM_RESERVE+PERSISTENT_RESERVE;
     const canGrow=explosion||(spare&&(sustain?persistent<PERSISTENT_RESERVE:!!beam||generic<MAX_RELEASES));
     let s=canGrow?this.slots.find(s=>!s.active):undefined;
+    if(!s&&!spec.ambient&&!explosion){
+      // A landscape lease is expendable. Preserve gameplay and weather slots
+      // even if the last on-screen anchor has not been culled yet.
+      s=this.slots.find(slot=>slot.active&&slot.ambient&&slot.sustain===sustain);
+      if(s)this.retire(s);
+    }
     if(!s){
       if(canGrow&&this.slots.length<MAX_RELEASES+BEAM_RESERVE+PERSISTENT_RESERVE+EXPLOSION_RESERVE)s=this.newSlot();
-      else if(this.lastView?.visible(spec.x,spec.y,spec.z,beam?.boundsRadius??def.radius*(spec.scale??1))){
+      else if(!spec.ambient&&this.lastView?.visible(spec.x,spec.y,spec.z,beam?.boundsRadius??def.radius*(spec.scale??1))){
         s=this.slots.filter(slot=>{if(!slot.active||slot.explosion||slot.sustain!==sustain||(!beam&&slot.beam))return false;const p=slot.group.position;return !this.lastView!.visible(p.x,p.y,p.z,slot.beam?.boundsRadius??slot.definition!.radius*slot.group.scale.x);})
           .sort((a,b)=>b.clock.value-a.clock.value)[0];
         if(s)this.retire(s);
@@ -135,7 +141,7 @@ export class StudioChannel implements FxChannel {
       if(!s)return null;
     }
     const id=this.nextId++,seed=(spec.seed??Math.floor(Math.random()*0x100000000))>>>0;
-    s.id=id;s.active=true;s.definition=def;s.randomSeed=seed;s.mobileOnly=spec.quality==='mobile';s.duration=def.duration;
+    s.id=id;s.active=true;s.ambient=spec.ambient;s.definition=def;s.randomSeed=seed;s.mobileOnly=spec.quality==='mobile';s.duration=def.duration;
     s.sustain=sustain;s.strength=1;s.surface=spec.groundSurface;s.nextSurface=0;s.rate=lifetime===undefined?1:def.duration/lifetime;s.beam=beam;s.clock.value=spec.elapsed??0;s.seed.value=(seed>>>8)/16777216;
     s.explosion=explosion;s.trajectory=spec.trajectory;s.space=spec.space??'billboard';s.angle=(spec.angle??0)*Math.PI/180;
     s.group.position.set(spec.x,spec.y,spec.z);s.group.scale.setScalar(spec.scale??1);
@@ -235,7 +241,7 @@ export class StudioChannel implements FxChannel {
       }
     }
     // Nearby effects take precedence; logical clocks continue even if rendering is deferred.
-    visible.sort((a,b)=>Number(!!b.s.beam)-Number(!!a.s.beam)||Number(a.s.sustain)-Number(b.s.sustain)||Number(b.near)-Number(a.near)||b.pixels-a.pixels);
+    visible.sort((a,b)=>Number(!!a.s.ambient)-Number(!!b.s.ambient)||Number(!!b.s.beam)-Number(!!a.s.beam)||Number(a.s.sustain)-Number(b.s.sustain)||Number(b.near)-Number(a.near)||b.pixels-a.pixels);
     const presented:{batch:StudioBatch;group:THREE.Group;clock:number;seed:number;beam?:StudioBeamLayout}[]=[];
     // Preserve the pre-migration critical visual priority: hit -> connecting light
     // -> legacy ancillary effects -> other Studio groups -> trails. One frame clock
@@ -246,8 +252,8 @@ export class StudioChannel implements FxChannel {
       if(!s.active||s.id!==id||!s.definition)continue;
       const def=s.definition;
       let plan=!s.mobileOnly&&(near||(!s.sustain&&wantsFull(pixels,s.plan?.lite===false)))?def.full:def.mobile;
-      if(!this.claim(s,plan,frame,near)){
-        if(near)continue; // No active rows; never degrade a visible near release.
+      if(!this.claim(s,plan,frame,near&&!s.ambient)){
+        if(near&&!s.ambient)continue; // No active rows; never degrade a visible near release.
         if(plan!==def.mobile&&this.claim(s,def.mobile,frame))plan=def.mobile;
         else if(s.beam){
           // Shed the decorative flow first, retaining both body-sized end glows

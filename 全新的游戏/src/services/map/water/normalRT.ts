@@ -68,9 +68,13 @@ export class NormalDetailRT {
         ${WATER_MOTION_GLSL}
 
         void main() {
-          // uv 空间 = 周期域 ⇒ 平铺
-          vec2 p = vUv * uPeriod;
-          // ★ 与水面几何**同一份**自然变化公式（相位偏移 + 风阵）
+          // RepeatWrapping requires the phase AND the gust to agree on both
+          // sides. The previous non-periodic phase made a sharp seam every tile.
+          const float tau=6.28318530718;
+          vec2 circle=vUv*tau;
+          vec2 p=vec2(sin(circle.x)+.31*cos(circle.y),sin(circle.y)+.4*cos(circle.x))*uPeriod;
+          float gust=waterGust(p,uTime);
+          float jitter=waterPhaseJitter(p,uTime);
           vec3 n = vec3(0.0, 1.0, 0.0);
           for (int i = 0; i < GERSTNER_COUNT; i++) {
             vec4 GA = uGerstnerA[i];
@@ -78,8 +82,10 @@ export class NormalDetailRT {
             float amp = GA.w;
             if (amp <= 0.0) continue;
             float k = GA.z, steep = GB.x, om = GB.y;
-            amp *= waterGust(p, uTime);
-            float f = k * (GA.x * p.x + GA.y * p.y) - om * uTime + waterPhaseJitter(p, uTime);
+            vec2 cycles=floor(GA.xy*(k*uPeriod/tau)+.5);
+            if(dot(cycles,cycles)<.5)continue;
+            amp*=gust;
+            float f=dot(cycles,circle)-om*uTime+jitter;
             float cf = cos(f), sf = sin(f);
             n.x += -GA.x * k * amp * cf;
             n.y += -steep * k * amp * sf;

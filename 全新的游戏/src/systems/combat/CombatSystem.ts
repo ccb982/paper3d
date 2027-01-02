@@ -72,6 +72,8 @@ export interface CombatSystemDeps {
    *   返回 null = 该处数据未加载 → 判为未知（不判命中）。
    */
   terrainHeightAt(x: number, z: number): number | null;
+  /** All projectile pools may displace loose snow, including enemy shots. */
+  onSnowContact?(from:ImpactPoint,to:ImpactPoint,impact:boolean):void;
   /** Optional game environmental contact: visual triggers, never modifies projectile physics. */
   onSceneContact?(from: {x:number;y:number;z:number},to:{x:number;y:number;z:number}):void;
 }
@@ -130,7 +132,10 @@ export class CombatSystem {
    *   ⇒ 只播击中特效 + 金属撞击音，**不改地形、不掉落**；
    *     反弹由物理层 restitution 处理（子弹刚体 restitution=0.8）。
    */
-  resolveBulletHit({ self, other, staticKind, point, damage }: BulletHitPayload): void {
+  resolveBulletHit({ self, other, staticKind, point, damage }: BulletHitPayload,
+    from=self.prevPhysPos??point,alreadyTraced=false): void {
+    // Stamp against the pre-excavation ground and stop the segment at first contact.
+    if(!alreadyTraced)this.deps.onSnowContact?.(from,point,!other&&staticKind!=='structure');
     if(self.camp==='player')this.deps.onSceneContact?.(point,point);
     if (!other || self.allyOnHit) self.hitFx?.(other, point, false);
     // ★ 祖宗弹：命中/落地 → 在落点生成站桩友军，子弹就地回收（不结算伤害、不改地形）
@@ -269,6 +274,7 @@ export class CombatSystem {
         const qx = x0 + dx * bestT;
         const qz = z0 + dz * bestT;
         const by = y0 + (y1 - y0) * bestT;
+        this.deps.onSnowContact?.({x:x0,y:y0,z:z0},{x:qx,y:by,z:qz},false);
         this.hitActor(b, best, { x: qx, y: by, z: qz }, b.damageAtHit());
         b.clearWeakAim();
         // ★ 反弹（不清除子弹）：本路径只在"物理没打中"时触发（速度还是入射的），
@@ -283,7 +289,9 @@ export class CombatSystem {
     const ax=this.deps.swarm.agentX(idx),az=this.deps.swarm.agentZ(idx);
     const dx=x1-x0,dz=z1-z0,len2=dx*dx+dz*dz;
     const t=len2>1e-8?Math.max(0,Math.min(1,((ax-x0)*dx+(az-z0)*dz)/len2)):0;
-    this.hitActor(b, idx, {x:x0+dx*t,y:y0+(y1-y0)*t,z:z0+dz*t}, b.damageAtHit());
+    const point={x:x0+dx*t,y:y0+(y1-y0)*t,z:z0+dz*t};
+    if(!physHitEntity)this.deps.onSnowContact?.({x:x0,y:y0,z:z0},point,false);
+    this.hitActor(b, idx, point, b.damageAtHit());
     b.clearWeakAim();
     // ★ 反弹（用户定 2026-12-08）：**不清除子弹**——代理没有刚体，物理层不会弹，
     //   这里按"弹着点 → 代理中心"的法线手动反射速度，子弹继续飞。
@@ -338,6 +346,7 @@ export class CombatSystem {
         // ★ 物理层本步已报过静态命中 → 已结算过 → 本步让位（防同一落点挖两次）
         if (b.hitStaticByPhysics) {
           b.hitStaticByPhysics = false;
+          b.hitEntityByPhysics = false;
           b.prevPhysPos = { x: cur.x, y: cur.y, z: cur.z };
           // ★ 位置被物理层改写（反弹/停下）→ 上一段的终点高度提示作废
           b.prevGroundH = null;
@@ -362,6 +371,7 @@ export class CombatSystem {
         const hit = sweepTerrainCrossing(prev, cur, heightAt, b.prevGroundH, endH);
         if(b.camp==='player'&&!physHitEntity)this.deps.onSceneContact?.(prev,hit??cur);
         if (!hit) {
+          if(!physHitEntity)this.deps.onSnowContact?.(prev,cur,false);
           b.prevPhysPos = { x: cur.x, y: cur.y, z: cur.z };
           b.prevGroundH = endH.h;
           return;
@@ -393,7 +403,7 @@ export class CombatSystem {
           staticKind: 'ground',
           point: { x: hit.x, y: hit.y, z: hit.z },
           damage: b.damageAtHit(),
-        });
+        },prev,physHitEntity);
       });
     }
   }

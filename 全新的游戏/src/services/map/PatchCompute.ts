@@ -16,7 +16,7 @@ import { CHUNK_SIZE, BLOCKS_PER_SIDE, hash2 } from "./ChunkGenerator";
 import { applyGroupTintHsl, SEMANTIC_THEME_MIX, type GroupPalette } from "./TileGroups";
 import { resolveTileLook, DEFAULT_BASE_HSL } from "./TileMaterials";
 import { TERRAIN_QUIET } from './TerrainSurfaceCatalog';
-import { shadeFieldPatchMid, terrainMacroLight } from "./materialLow";
+import { shadeFieldPatchMid, terrainMacroLight,regionMacroLight,regionWash } from "./materialLow";
 import {
   buildTopGeometry,
   buildWallGeometry,
@@ -172,7 +172,7 @@ function colorizeCoarse(
       const th = applyGroupTintHsl(
         td ? resolveTileLook(td).baseHsl : DEFAULT_BASE_HSL,
         palette,
-        td?.isDepression ? SEMANTIC_THEME_MIX : 1,
+        td?.isDepression ? SEMANTIC_THEME_MIX : 1,td?.id,
       );
       // 逐 4m 抖动（与 bake/外观同 hash 盐；粗块一次即可，无需逐像素）
       const j = td?.visual.jitter;
@@ -180,7 +180,10 @@ function colorizeCoarse(
       const s = j ? Math.min(1, th.s * (1 + (hash2(bx, bz, seed + 202) - 0.5) * 2 * j.s * TERRAIN_QUIET.jitter)) : th.s;
       let l = j ? Math.min(1, th.l * (1 + (hash2(bx, bz, seed + 303) - 0.5) * 2 * j.l * TERRAIN_QUIET.jitter)) : th.l;
       if (td?.visual.material) {
-        l = Math.min(1, Math.max(0, l + terrainMacroLight(shadeFieldPatchMid((bx+.5)*B, (bz+.5)*B))));
+        const px=(bx+.5)*B,pz=(bz+.5)*B;
+        const tint=palette?.region&&td.id>=10&&td.id!==18
+          ?regionMacroLight(regionWash(px,pz,seed,palette.region),palette.region):0;
+        l = Math.min(1, Math.max(0, l + terrainMacroLight(shadeFieldPatchMid(px,pz))+tint));
       }
       if (darken) l *= 0.84;
       const rgb = hslToRgb(h, s, l);

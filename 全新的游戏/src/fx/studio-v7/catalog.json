@@ -4,8 +4,8 @@
     "formatVersion": 1,
     "runtimeAbi": 7,
     "coreHash": "a56c5666eca7db6b8fec157c3f3413051bea97219ad768d36a69f32bbf3f16ef",
-    "revision": "f3b4fea70a69353c7c11e3bcb5057f9c25af5bc91f9bc5bf8df8b6f904a6aaa4",
-    "projectChecksum": "a714bbb9",
+    "revision": "a05016cab5e6fbd1d0e855bf01a5dc2450d29bfa44b02351f6b51d7f72bc62c0",
+    "projectChecksum": "631d6a78",
     "requiredFeatures": [
       "procedural-groups",
       "shared-cloud",
@@ -97,7 +97,34 @@
       "relay-arcane-damaged",
       "relay-arcane-intact",
       "relay-chinese-damaged",
-      "relay-chinese-intact"
+      "relay-chinese-intact",
+      "terrain-kjerag-snow",
+      "terrain-kjerag-drift",
+      "terrain-kjerag-flue",
+      "terrain-kjerag-thaw",
+      "terrain-kjerag-step",
+      "terrain-siesta-simmer",
+      "terrain-siesta-fume",
+      "terrain-siesta-pressure",
+      "terrain-siesta-fault",
+      "terrain-siesta-eruption",
+      "terrain-siesta-cooling",
+      "terrain-rim-leaves",
+      "terrain-rim-dust",
+      "terrain-rim-drill",
+      "terrain-columbia-vent",
+      "terrain-columbia-shunt",
+      "terrain-columbia-rail",
+      "terrain-leithanien-pollen",
+      "terrain-leithanien-fast",
+      "terrain-leithanien-slow",
+      "terrain-iberia-spray",
+      "terrain-iberia-guide",
+      "terrain-aegir-air",
+      "terrain-aegir-scan",
+      "terrain-aegir-echo",
+      "terrain-victoria-steam",
+      "terrain-victoria-bell"
     ]
   },
   "project": {
@@ -5982,6 +6009,1348 @@
               "width": 0.32,
               "count": 8,
               "particleMotion": "ember"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-kjerag-snow",
+        "name": "地形 · 谢拉格 · 斜落细雪",
+        "tracks": [
+          {
+            "id": "terrain-kjerag-snow-0",
+            "unit": "spark",
+            "start": 0,
+            "life": 7.1,
+            "scale": 1.03,
+            "x": -0.36,
+            "y": 1.59,
+            "angle": -162,
+            "muted": false,
+            "overrides": {
+              "color": "#fbfdff",
+              "opacity": 0.98,
+              "count": 47,
+              "shape": 0.99,
+              "width": 0.63,
+              "power": 1.18,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "normal"
+            }
+          },
+          {
+            "id": "terrain-kjerag-snow-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 8.2,
+            "scale": 0.83,
+            "x": -0.44,
+            "y": 1.35,
+            "angle": -154,
+            "muted": false,
+            "overrides": {
+              "color": "#e2f5ff",
+              "opacity": 0.9,
+              "count": 27,
+              "shape": 1,
+              "width": 0.31,
+              "power": 1.12,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "normal"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-kjerag-drift",
+        "name": "地形 · 谢拉格 · 雪檐卷粉",
+        "tracks": [
+          {
+            "id": "terrain-kjerag-drift-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 3.3,
+            "scale": 0.76,
+            "x": -0.37,
+            "y": 0.084,
+            "angle": -80,
+            "muted": false,
+            "overrides": {
+              "color": "#c3d7e2",
+              "opacity": 0.63,
+              "power": 1,
+              "smokeRise": 1.35,
+              "smokeDensity": 2.05,
+              "count": 6,
+              "width": 0.69
+            }
+          },
+          {
+            "id": "terrain-kjerag-drift-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 2.7,
+            "scale": 0.57,
+            "x": -0.55,
+            "y": 0.03,
+            "angle": -78,
+            "muted": false,
+            "overrides": {
+              "color": "#d7efff",
+              "opacity": 0.71,
+              "count": 11,
+              "shape": 0.36,
+              "width": 0.29,
+              "power": 1.15,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "add"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-kjerag-flue",
+        "name": "地形 · 谢拉格 · 暖炉白汽",
+        "tracks": [
+          {
+            "id": "terrain-kjerag-flue-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 4.4,
+            "scale": 0.86,
+            "x": 0,
+            "y": 0.08,
+            "angle": -21,
+            "muted": false,
+            "overrides": {
+              "color": "#a99d92",
+              "opacity": 0.78,
+              "power": 1,
+              "smokeRise": 1.76,
+              "smokeDensity": 2.05,
+              "count": 6,
+              "width": 0.62
+            }
+          },
+          {
+            "id": "terrain-kjerag-flue-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 2.1,
+            "scale": 0.59,
+            "x": -0.05,
+            "y": -0.09,
+            "angle": -14,
+            "muted": false,
+            "overrides": {
+              "color": "#ffb855",
+              "opacity": 0.64,
+              "count": 6,
+              "shape": 0.35,
+              "width": 0.25,
+              "power": 1.15,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "add"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-kjerag-thaw",
+        "name": "地形 · 谢拉格 · 冰屏崩解",
+        "tracks": [
+          {
+            "id": "terrain-kjerag-thaw-0",
+            "unit": "chips",
+            "start": 0,
+            "life": 1.08,
+            "scale": 0.93,
+            "x": 0,
+            "y": 0.27,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#92c5e1",
+              "opacity": 0.94,
+              "shape": 0.85,
+              "width": 0.56,
+              "count": 15
+            }
+          },
+          {
+            "id": "terrain-kjerag-thaw-1",
+            "unit": "chips",
+            "start": 0.09,
+            "life": 0.82,
+            "scale": 0.71,
+            "x": 0.09,
+            "y": 0.13,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#d4f2ff",
+              "opacity": 0.9,
+              "shape": 0.69,
+              "width": 0.36,
+              "count": 8
+            }
+          },
+          {
+            "id": "terrain-kjerag-thaw-2",
+            "unit": "fire-cloud-smoke",
+            "start": 0.14,
+            "life": 1.35,
+            "scale": 0.86,
+            "x": 0,
+            "y": 0.09,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#d7e9fa",
+              "opacity": 0.55,
+              "power": 1,
+              "smokeRise": 0.54,
+              "smokeDensity": 2.05,
+              "count": 7,
+              "width": 0.79
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-kjerag-step",
+        "name": "地形 · 谢拉格 · 踩雪",
+        "tracks": [
+          {
+            "id": "terrain-kjerag-step-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 0.63,
+            "scale": 0.59,
+            "x": 0,
+            "y": 0,
+            "angle": -23,
+            "muted": false,
+            "overrides": {
+              "color": "#e2f4ff",
+              "opacity": 0.67,
+              "power": 1,
+              "smokeRise": 0.74,
+              "smokeDensity": 2.05,
+              "count": 5,
+              "width": 0.5
+            }
+          },
+          {
+            "id": "terrain-kjerag-step-1",
+            "unit": "chips",
+            "start": 0,
+            "life": 0.48,
+            "scale": 0.49,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#e0f1ff",
+              "opacity": 0.9,
+              "count": 6,
+              "shape": 0.64,
+              "width": 0.21
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-siesta-simmer",
+        "name": "地形 · 汐斯塔 · 熔壳鼓泡",
+        "tracks": [
+          {
+            "id": "terrain-siesta-simmer-0",
+            "unit": "splash",
+            "start": 0,
+            "life": 1.56,
+            "scale": 0.87,
+            "x": 0,
+            "y": 0.31,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#bf320c",
+              "opacity": 0.94,
+              "shape": 0.66,
+              "width": 0.39,
+              "power": 0.82,
+              "fractal": 0.61
+            }
+          },
+          {
+            "id": "terrain-siesta-simmer-1",
+            "unit": "splash",
+            "start": 0.21,
+            "life": 0.89,
+            "scale": 0.54,
+            "x": -0.08,
+            "y": 0.19,
+            "angle": -9,
+            "muted": false,
+            "overrides": {
+              "color": "#ea6215",
+              "opacity": 0.81,
+              "shape": 0.88,
+              "width": 0.27,
+              "power": 0.89,
+              "blend": "normal"
+            }
+          },
+          {
+            "id": "terrain-siesta-simmer-2",
+            "unit": "chips",
+            "start": 0.18,
+            "life": 1.27,
+            "scale": 0.71,
+            "x": 0.05,
+            "y": 0.09,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ff751e",
+              "opacity": 0.94,
+              "shape": 0.34,
+              "width": 0.36,
+              "count": 7,
+              "power": 1.16,
+              "blend": "add"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-siesta-fume",
+        "name": "地形 · 汐斯塔 · 火山孔热汽",
+        "tracks": [
+          {
+            "id": "terrain-siesta-fume-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 4.2,
+            "scale": 0.81,
+            "x": 0,
+            "y": 0.057,
+            "angle": -16,
+            "muted": false,
+            "overrides": {
+              "color": "#92867c",
+              "opacity": 0.64,
+              "power": 1,
+              "smokeRise": 1.64,
+              "smokeDensity": 2.05,
+              "count": 6,
+              "width": 0.53
+            }
+          },
+          {
+            "id": "terrain-siesta-fume-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 2.68,
+            "scale": 0.62,
+            "x": 0,
+            "y": -0.17,
+            "angle": -7,
+            "muted": false,
+            "overrides": {
+              "color": "#ff7620",
+              "opacity": 0.72,
+              "count": 7,
+              "shape": 0.5,
+              "width": 0.34,
+              "power": 1.15,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "add"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-siesta-pressure",
+        "name": "地形 · 汐斯塔 · 岩塞排灰",
+        "tracks": [
+          {
+            "id": "terrain-siesta-pressure-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 1.48,
+            "scale": 0.72,
+            "x": 0,
+            "y": 0,
+            "angle": -8,
+            "muted": false,
+            "overrides": {
+              "color": "#9c887f",
+              "opacity": 0.86,
+              "power": 1,
+              "smokeRise": 1.83,
+              "smokeDensity": 2.05,
+              "count": 7,
+              "width": 0.68
+            }
+          },
+          {
+            "id": "terrain-siesta-pressure-1",
+            "unit": "chips",
+            "start": 0,
+            "life": 1.12,
+            "scale": 0.84,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#54423c",
+              "opacity": 0.97,
+              "shape": 0.8,
+              "width": 0.29,
+              "count": 11
+            }
+          },
+          {
+            "id": "terrain-siesta-pressure-2",
+            "unit": "spark",
+            "start": 0.3,
+            "life": 1.11,
+            "scale": 0.8,
+            "x": 0,
+            "y": 0.04,
+            "angle": 7,
+            "muted": false,
+            "overrides": {
+              "color": "#fd7221",
+              "opacity": 0.87,
+              "count": 13,
+              "shape": 0.33,
+              "width": 0.25,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-siesta-fault",
+        "name": "地形 · 汐斯塔 · 热缝预警",
+        "tracks": [
+          {
+            "id": "terrain-siesta-fault-0",
+            "unit": "fault",
+            "start": 0,
+            "life": 1.73,
+            "scale": 0.94,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#fc6622",
+              "opacity": 0.92,
+              "shape": 0.57,
+              "width": 0.64,
+              "power": 1.6,
+              "fractal": 0.55
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-siesta-eruption",
+        "name": "地形 · 汐斯塔 · 岩浆喷涌",
+        "tracks": [
+          {
+            "id": "terrain-siesta-eruption-0",
+            "unit": "splash",
+            "start": 0,
+            "life": 1.58,
+            "scale": 0.97,
+            "x": 0,
+            "y": 0.34,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#cd330c",
+              "opacity": 0.97,
+              "shape": 0.97,
+              "width": 0.53,
+              "power": 0.89,
+              "fractal": 0.74
+            }
+          },
+          {
+            "id": "terrain-siesta-eruption-1",
+            "unit": "splash",
+            "start": 0.15,
+            "life": 1.23,
+            "scale": 0.78,
+            "x": -0.04,
+            "y": 0.28,
+            "angle": 6,
+            "muted": false,
+            "overrides": {
+              "color": "#f4821a",
+              "opacity": 0.86,
+              "shape": 0.95,
+              "width": 0.36,
+              "power": 0.96,
+              "blend": "normal"
+            }
+          },
+          {
+            "id": "terrain-siesta-eruption-2",
+            "unit": "chips",
+            "start": 0.14,
+            "life": 1.4,
+            "scale": 0.96,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ff6821",
+              "opacity": 0.96,
+              "shape": 0.58,
+              "width": 0.52,
+              "count": 16,
+              "power": 1.64,
+              "blend": "add"
+            }
+          },
+          {
+            "id": "terrain-siesta-eruption-3",
+            "unit": "splash",
+            "start": 0.94,
+            "life": 1.07,
+            "scale": 0.73,
+            "x": 0.11,
+            "y": 0.26,
+            "angle": -8,
+            "muted": false,
+            "overrides": {
+              "color": "#e25311",
+              "opacity": 0.92,
+              "shape": 0.89,
+              "width": 0.48,
+              "power": 0.94
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-siesta-cooling",
+        "name": "地形 · 汐斯塔 · 灰壳余烟",
+        "tracks": [
+          {
+            "id": "terrain-siesta-cooling-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 2.45,
+            "scale": 0.81,
+            "x": 0,
+            "y": 0,
+            "angle": -14,
+            "muted": false,
+            "overrides": {
+              "color": "#aaa3a2",
+              "opacity": 0.67,
+              "power": 1,
+              "smokeRise": 1.17,
+              "smokeDensity": 2.05,
+              "count": 8,
+              "width": 0.77
+            }
+          },
+          {
+            "id": "terrain-siesta-cooling-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 1.48,
+            "scale": 0.54,
+            "x": 0,
+            "y": -0.12,
+            "angle": -6,
+            "muted": false,
+            "overrides": {
+              "color": "#fc9044",
+              "opacity": 0.57,
+              "count": 6,
+              "shape": 0.64,
+              "width": 0.22,
+              "power": 1.15,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "add"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-rim-leaves",
+        "name": "地形 · 雷姆必拓 · 林缘落叶",
+        "tracks": [
+          {
+            "id": "terrain-rim-leaves-0",
+            "unit": "petals",
+            "start": 0,
+            "life": 3.73,
+            "scale": 0.84,
+            "x": -0.17,
+            "y": 0.28,
+            "angle": -27,
+            "muted": false,
+            "overrides": {
+              "color": "#ac933f",
+              "opacity": 0.89,
+              "shape": 0.87,
+              "width": 0.36,
+              "count": 7
+            }
+          },
+          {
+            "id": "terrain-rim-leaves-1",
+            "unit": "petals",
+            "start": 0.51,
+            "life": 2.96,
+            "scale": 0.69,
+            "x": 0.12,
+            "y": 0.16,
+            "angle": -42,
+            "muted": false,
+            "overrides": {
+              "color": "#818349",
+              "opacity": 0.76,
+              "shape": 0.61,
+              "width": 0.27,
+              "count": 5
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-rim-dust",
+        "name": "地形 · 雷姆必拓 · 矿野扬尘",
+        "tracks": [
+          {
+            "id": "terrain-rim-dust-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 4.8,
+            "scale": 0.78,
+            "x": -0.51,
+            "y": 0.12,
+            "angle": -78,
+            "muted": false,
+            "overrides": {
+              "color": "#d9ae7b",
+              "opacity": 0.36,
+              "power": 1,
+              "smokeRise": 1.42,
+              "smokeDensity": 2.05,
+              "count": 6,
+              "width": 0.48
+            }
+          },
+          {
+            "id": "terrain-rim-dust-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 4.2,
+            "scale": 0.72,
+            "x": -0.48,
+            "y": 0.06,
+            "angle": -73,
+            "muted": false,
+            "overrides": {
+              "color": "#e2bf89",
+              "opacity": 0.42,
+              "count": 8,
+              "shape": 0.49,
+              "width": 0.25,
+              "power": 0.95,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "normal"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-rim-drill",
+        "name": "地形 · 雷姆必拓 · 探针落地",
+        "tracks": [
+          {
+            "id": "terrain-rim-drill-0",
+            "unit": "chips",
+            "start": 0,
+            "life": 0.84,
+            "scale": 0.77,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#976945",
+              "opacity": 0.94,
+              "shape": 0.94,
+              "width": 0.34,
+              "count": 10
+            }
+          },
+          {
+            "id": "terrain-rim-drill-1",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 1.23,
+            "scale": 0.8,
+            "x": 0,
+            "y": 0,
+            "angle": -15,
+            "muted": false,
+            "overrides": {
+              "color": "#e9be8a",
+              "opacity": 0.64,
+              "power": 1,
+              "smokeRise": 0.6,
+              "smokeDensity": 2.05,
+              "count": 7,
+              "width": 0.61
+            }
+          },
+          {
+            "id": "terrain-rim-drill-2",
+            "unit": "spark",
+            "start": 0,
+            "life": 0.69,
+            "scale": 0.78,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffe08b",
+              "opacity": 0.77,
+              "count": 7,
+              "shape": 0.6,
+              "width": 0.28,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-columbia-vent",
+        "name": "地形 · 哥伦比亚 · 冷凝泄压",
+        "tracks": [
+          {
+            "id": "terrain-columbia-vent-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 2.29,
+            "scale": 0.65,
+            "x": 0,
+            "y": 0,
+            "angle": -19,
+            "muted": false,
+            "overrides": {
+              "color": "#daf3ff",
+              "opacity": 0.54,
+              "power": 1,
+              "smokeRise": 1.21,
+              "smokeDensity": 2.05,
+              "count": 6,
+              "width": 0.45
+            }
+          },
+          {
+            "id": "terrain-columbia-vent-1",
+            "unit": "fire-cloud-smoke",
+            "start": 0.19,
+            "life": 1.68,
+            "scale": 0.44,
+            "x": 0.08,
+            "y": 0,
+            "angle": -34,
+            "muted": false,
+            "overrides": {
+              "color": "#b6d5dd",
+              "opacity": 0.32,
+              "power": 1,
+              "smokeRise": 1.1,
+              "smokeDensity": 2.05,
+              "count": 4,
+              "width": 0.42
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-columbia-shunt",
+        "name": "地形 · 哥伦比亚 · 道岔合闸",
+        "tracks": [
+          {
+            "id": "terrain-columbia-shunt-0",
+            "unit": "arc",
+            "start": 0,
+            "life": 0.54,
+            "scale": 0.81,
+            "x": -0.33,
+            "y": 0.06,
+            "angle": -71,
+            "muted": false,
+            "overrides": {
+              "color": "#7cd9fb",
+              "opacity": 0.8,
+              "shape": 0.26,
+              "width": 0.28,
+              "power": 1.24
+            }
+          },
+          {
+            "id": "terrain-columbia-shunt-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 0.73,
+            "scale": 0.67,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#a5eaff",
+              "opacity": 0.83,
+              "count": 11,
+              "shape": 0.64,
+              "width": 0.22,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-columbia-rail",
+        "name": "地形 · 哥伦比亚 · 配重擦轨",
+        "tracks": [
+          {
+            "id": "terrain-columbia-rail-0",
+            "unit": "spark",
+            "start": 0,
+            "life": 0.56,
+            "scale": 0.94,
+            "x": 0,
+            "y": 0,
+            "angle": -54,
+            "muted": false,
+            "overrides": {
+              "color": "#7cdaff",
+              "opacity": 0.93,
+              "count": 18,
+              "shape": 0.42,
+              "width": 0.46,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          },
+          {
+            "id": "terrain-columbia-rail-1",
+            "unit": "spark",
+            "start": 0.04,
+            "life": 0.49,
+            "scale": 0.72,
+            "x": 0.03,
+            "y": 0,
+            "angle": 43,
+            "muted": false,
+            "overrides": {
+              "color": "#ffd598",
+              "opacity": 0.85,
+              "count": 11,
+              "shape": 0.42,
+              "width": 0.33,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-leithanien-pollen",
+        "name": "地形 · 莱塔尼亚 · 石隙花粉",
+        "tracks": [
+          {
+            "id": "terrain-leithanien-pollen-0",
+            "unit": "spark",
+            "start": 0,
+            "life": 5.78,
+            "scale": 0.82,
+            "x": 0,
+            "y": -0.22,
+            "angle": -18,
+            "muted": false,
+            "overrides": {
+              "color": "#ffdda4",
+              "opacity": 0.66,
+              "count": 14,
+              "shape": 0.91,
+              "width": 0.28,
+              "power": 1.15,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "add"
+            }
+          },
+          {
+            "id": "terrain-leithanien-pollen-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 6.32,
+            "scale": 0.67,
+            "x": 0.06,
+            "y": -0.21,
+            "angle": 12,
+            "muted": false,
+            "overrides": {
+              "color": "#d4b0fc",
+              "opacity": 0.54,
+              "count": 9,
+              "shape": 0.95,
+              "width": 0.29,
+              "power": 1.15,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "add"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-leithanien-fast",
+        "name": "地形 · 莱塔尼亚 · 短管金音",
+        "tracks": [
+          {
+            "id": "terrain-leithanien-fast-0",
+            "unit": "helix",
+            "start": 0,
+            "life": 0.79,
+            "scale": 0.78,
+            "x": 0,
+            "y": 0.39,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#edb14d",
+              "opacity": 0.77,
+              "width": 0.14,
+              "shape": 0.15,
+              "power": 1.13
+            }
+          },
+          {
+            "id": "terrain-leithanien-fast-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 0.76,
+            "scale": 0.54,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffda96",
+              "opacity": 0.76,
+              "count": 9,
+              "shape": 0.29,
+              "width": 0.2,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-leithanien-slow",
+        "name": "地形 · 莱塔尼亚 · 长管紫音",
+        "tracks": [
+          {
+            "id": "terrain-leithanien-slow-0",
+            "unit": "helix",
+            "start": 0,
+            "life": 1.46,
+            "scale": 0.92,
+            "x": 0,
+            "y": 0.48,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ab87f8",
+              "opacity": 0.8,
+              "width": 0.19,
+              "shape": 0.38,
+              "power": 1.12
+            }
+          },
+          {
+            "id": "terrain-leithanien-slow-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 1.27,
+            "scale": 0.66,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#e1bdfd",
+              "opacity": 0.78,
+              "count": 10,
+              "shape": 0.31,
+              "width": 0.22,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-iberia-spray",
+        "name": "地形 · 伊比利亚 · 拍岸盐沫",
+        "tracks": [
+          {
+            "id": "terrain-iberia-spray-0",
+            "unit": "splash",
+            "start": 0,
+            "life": 1.44,
+            "scale": 0.91,
+            "x": 0,
+            "y": 0.29,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#b6d0d3",
+              "opacity": 0.52,
+              "shape": 0.24,
+              "width": 0.78,
+              "power": 0.97
+            }
+          },
+          {
+            "id": "terrain-iberia-spray-1",
+            "unit": "bubbles",
+            "start": 0.25,
+            "life": 0.98,
+            "scale": 0.47,
+            "x": 0.14,
+            "y": 0.14,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#d6efef",
+              "opacity": 0.61,
+              "count": 6,
+              "width": 0.16,
+              "shape": 0.64
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-iberia-guide",
+        "name": "地形 · 伊比利亚 · 引航反光",
+        "tracks": [
+          {
+            "id": "terrain-iberia-guide-0",
+            "unit": "beam-impact",
+            "start": 0,
+            "life": 1.26,
+            "scale": 0.55,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffd88a",
+              "opacity": 0.86,
+              "shape": 0.51,
+              "width": 0.31,
+              "power": 1.34
+            }
+          },
+          {
+            "id": "terrain-iberia-guide-1",
+            "unit": "spark",
+            "start": 0,
+            "life": 1.04,
+            "scale": 0.78,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffeabc",
+              "opacity": 0.6,
+              "count": 9,
+              "shape": 0.44,
+              "width": 0.13,
+              "power": 1.12,
+              "cloud": 0.13,
+              "particleMotion": "burst"
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-aegir-air",
+        "name": "地形 · 阿戈尔 · 泄压气泡",
+        "tracks": [
+          {
+            "id": "terrain-aegir-air-0",
+            "unit": "bubbles",
+            "start": 0,
+            "life": 2.67,
+            "scale": 0.87,
+            "x": 0,
+            "y": 0.17,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#75c8d5",
+              "opacity": 0.69,
+              "shape": 0.63,
+              "width": 0.39,
+              "count": 9
+            }
+          },
+          {
+            "id": "terrain-aegir-air-1",
+            "unit": "bubbles",
+            "start": 0.53,
+            "life": 2.16,
+            "scale": 0.56,
+            "x": -0.13,
+            "y": 0.05,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#b1f4fa",
+              "opacity": 0.67,
+              "shape": 0.37,
+              "width": 0.23,
+              "count": 7
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-aegir-scan",
+        "name": "地形 · 阿戈尔 · 水镜探波",
+        "tracks": [
+          {
+            "id": "terrain-aegir-scan-0",
+            "unit": "ring",
+            "start": 0,
+            "life": 1.53,
+            "scale": 0.97,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#57dddc",
+              "opacity": 0.88,
+              "width": 0.29,
+              "shape": 1,
+              "power": 1.23,
+              "fractal": 0.15
+            }
+          },
+          {
+            "id": "terrain-aegir-scan-1",
+            "unit": "ring",
+            "start": 0.22,
+            "life": 1.21,
+            "scale": 0.68,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#a1ffee",
+              "opacity": 0.72,
+              "width": 0.18,
+              "shape": 1,
+              "power": 1.16,
+              "fractal": 0.25
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-aegir-echo",
+        "name": "地形 · 阿戈尔 · 感应鳍回亮",
+        "tracks": [
+          {
+            "id": "terrain-aegir-echo-0",
+            "unit": "beam-impact",
+            "start": 0,
+            "life": 0.95,
+            "scale": 0.61,
+            "x": 0,
+            "y": 0,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#62fff3",
+              "opacity": 0.91,
+              "width": 0.41,
+              "shape": 0.29,
+              "power": 1.23
+            }
+          },
+          {
+            "id": "terrain-aegir-echo-1",
+            "unit": "bubbles",
+            "start": 0,
+            "life": 1.16,
+            "scale": 0.63,
+            "x": 0,
+            "y": 0.19,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#67eee4",
+              "opacity": 0.77,
+              "shape": 0.43,
+              "width": 0.17,
+              "count": 8
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-victoria-steam",
+        "name": "地形 · 维多利亚 · 排水口白汽",
+        "tracks": [
+          {
+            "id": "terrain-victoria-steam-0",
+            "unit": "fire-cloud-smoke",
+            "start": 0,
+            "life": 3.98,
+            "scale": 0.8,
+            "x": 0,
+            "y": 0,
+            "angle": -13,
+            "muted": false,
+            "overrides": {
+              "color": "#c6c5c1",
+              "opacity": 0.53,
+              "power": 1,
+              "smokeRise": 1.45,
+              "smokeDensity": 2.05,
+              "count": 7,
+              "width": 0.63
+            }
+          },
+          {
+            "id": "terrain-victoria-steam-1",
+            "unit": "fire-cloud-smoke",
+            "start": 0.49,
+            "life": 3.12,
+            "scale": 0.54,
+            "x": 0.09,
+            "y": 0,
+            "angle": -28,
+            "muted": false,
+            "overrides": {
+              "color": "#d3d6d5",
+              "opacity": 0.49,
+              "power": 1,
+              "smokeRise": 1.33,
+              "smokeDensity": 2.05,
+              "count": 5,
+              "width": 0.48
+            }
+          }
+        ]
+      },
+      {
+        "id": "terrain-victoria-bell",
+        "name": "地形 · 维多利亚 · 钟震落灰",
+        "tracks": [
+          {
+            "id": "terrain-victoria-bell-0",
+            "unit": "spark",
+            "start": 0,
+            "life": 2.58,
+            "scale": 0.8,
+            "x": 0,
+            "y": 0.08,
+            "angle": 177,
+            "muted": false,
+            "overrides": {
+              "color": "#c6ae89",
+              "opacity": 0.75,
+              "count": 21,
+              "shape": 0.84,
+              "width": 0.19,
+              "power": 0.92,
+              "cloud": 0.14,
+              "particleMotion": "ember",
+              "blend": "normal"
+            }
+          },
+          {
+            "id": "terrain-victoria-bell-1",
+            "unit": "ring",
+            "start": 0,
+            "life": 1.18,
+            "scale": 0.85,
+            "x": 0,
+            "y": -0.15,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffc780",
+              "opacity": 0.48,
+              "shape": 0.34,
+              "width": 0.18,
+              "power": 1.11
+            }
+          },
+          {
+            "id": "terrain-victoria-bell-2",
+            "unit": "ring",
+            "start": 0.71,
+            "life": 1.32,
+            "scale": 0.83,
+            "x": 0,
+            "y": -0.19,
+            "angle": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ffd49c",
+              "opacity": 0.37,
+              "shape": 0.34,
+              "width": 0.16
             }
           }
         ]

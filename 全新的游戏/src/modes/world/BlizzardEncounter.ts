@@ -34,7 +34,8 @@ export class BlizzardEncounter {
     return c;
   }
   private chill(c:ColdState,wind:number,x:number,y:number,z:number){
-    return c.step(BLIZZARD.sample,wind,this.world.raster.underRoof(x,y,z)||this.world.fires.warms(x,y,z)||this.world.spellWalls.warms(x,y,z));
+    return c.step(BLIZZARD.sample,wind,this.world.raster.underRoof(x,y,z)||this.world.fires.warms(x,y,z)||
+      this.world.spellWalls.warms(x,y,z)||!!this.world.nearHeater?.(x,y,z));
   }
   private inactive(e:EntityBase){
     return e.lifeState!=='active'||e.tierStashed||e.dead||e.hp<=0

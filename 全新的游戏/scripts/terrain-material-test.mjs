@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {inflateSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
-import {SURFACE_LAYERS,SURFACE_SIZE,materialFnIndex} from './src/services/map/TerrainSurfaceCatalog';
+import {SURFACE_LAYERS,BASE_SURFACES,REGIONAL_SURFACES,regionalLayerIndex,SURFACE_SIZE,materialFnIndex} from './src/services/map/TerrainSurfaceCatalog';
 import {makeSurfaceTexture,SURFACE_LOD,TERRAIN_SURFACE_GLSL} from './src/services/map/TerrainSurface';
 import {allTiles,TILE_FLAT_SAND} from './src/services/map/Tiles';
 import {resolveTileLook} from './src/services/map/TileMaterials';
@@ -41,7 +41,13 @@ assert.ok(!TERRAIN_SURFACE_GLSL.includes('a.ba'));
 assert.equal(texture.minFilter,THREE.LinearMipmapLinearFilter);
 assert.equal(texture.image.depth,SURFACE_LAYERS.length);
 const count=SURFACE_LAYERS.length;
-assert.equal(count,14);
+assert.equal(BASE_SURFACES.length,14);
+assert.equal(REGIONAL_SURFACES.length,13);
+assert.equal(count,27);
+for(const name of REGIONAL_SURFACES){
+  assert.equal(materialFnIndex(name),-1);
+  assert.equal(SURFACE_LAYERS[regionalLayerIndex(name)],name);
+}
 // Independent area-average reference verifies the RG data remain well behaved at every mip.
 const mips=[{width:SURFACE_SIZE,height:SURFACE_SIZE,data:raw}];
 for(let n=SURFACE_SIZE/2;n>=1;n/=2){const last=mips.at(-1).data, data=new Uint8Array(n*n*count*2);for(let l=0;l<count;l++)for(let y=0;y<n;y++)for(let x=0;x<n;x++)for(let c=0;c<2;c++){const j=l*4*n*n*2+(y*4*n+x*2)*2+c;data[(l*n*n+y*n+x)*2+c]=Math.round((last[j]+last[j+2]+last[j+4*n]+last[j+4*n+2])/4);}mips.push({width:n,height:n,data});}

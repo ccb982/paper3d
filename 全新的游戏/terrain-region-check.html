@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>八区地貌与机关 · 实景检视</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11171c;color:#eff4f4;font:14px/1.5 system-ui,sans-serif}
+main{width:min(1440px,100%);margin:auto;padding:18px 3vw}header,nav,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header,footer{justify-content:space-between}h1{font-size:21px;margin:3px 0}small{letter-spacing:.12em;font-size:11px;color:#90b6ba}
+p{margin:6px 0;color:#abc0c5}button,a,select{background:#212b32;border:1px solid #35464e;color:#ebf4f5;padding:8px 13px;font:inherit;border-radius:3px;cursor:pointer;text-decoration:none}
+button:hover,a:hover,button[aria-pressed=true]{color:#121c20;background:#a4e6df;border-color:#a4e6df}
+#act{background:#ffcf82;color:#182125;border-color:#ffcf82;font-weight:600}
+article{position:relative;margin:12px 0;background:#192632;aspect-ratio:16/9}canvas{display:block;width:100%;touch-action:none;cursor:grab}
+#notice{pointer-events:none;position:absolute;left:50%;bottom:5%;transform:translateX(-50%);padding:6px 16px;background:#10181de0;color:#ffe1b1;white-space:nowrap}
+#notice:empty{display:none}#error{white-space:pre-line;color:#ffad8d}#region{margin:12px 0 4px}
+#status{font-variant-numeric:tabular-nums}button:disabled{opacity:.45}#region button{flex:1;white-space:nowrap}
+@media(max-width:750px){main{padding:11px}button,select,a{padding:6px 9px;font-size:13px}h1{font-size:18px}nav{gap:5px}#region button{flex:1 0 21%}}
+</style>
+<main>
+<header><div><small>地形检视　/　417</small><h1 id="title">八区地貌与机关</h1></div>
+<nav><select id="light" aria-label="时刻"><option value="6">清晨</option><option value="12" selected>正午</option><option value="17.35">黄昏</option><option value="22">夜间</option></select>
+<button id="fx" aria-pressed="true">编辑器特效</button><button id="pause">暂停</button><a id="mode"></a></nav></header>
+<nav id="region"></nav><p id="description"></p><div id="error"></div>
+<article><div id="notice" aria-live="polite"></div></article>
+<footer><nav><button id="act" disabled>操作机关</button><button id="reset">复位</button><button id="close">近看材质</button><button id="far">战斗视角</button></nav><p id="status">正在烘焙实景…</p></footer>
+<nav id="weather"><button id="storm" aria-pressed="false">暴风雪 · 推进 60 秒</button><button id="melt">停雪 · 推进 60 秒</button><button id="walk">走过雪面</button><button id="shoot">贴地试射</button><button id="day">下一天</button><span id="depth"></span></nav>
+<p>拖动旋转与俯仰，滚轮调整远近。取自地图生成器和游戏渲染管线，检视场景独立于存档。走过和试射会对同一片雪地留下痕迹。再次点击停雪可继续推进融化，雪山恢复小雪。</p>
+</main>
+<script type="module" src="./scripts/terrain-region-check.ts"></script>
+</html>

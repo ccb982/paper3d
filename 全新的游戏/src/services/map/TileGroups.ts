@@ -13,6 +13,7 @@
 // 选组粒度：每 chunk 一次（60m 一换），确定性 hash 抽取。
 // ============================================================
 
+import { regionNames,regionLabels,regionColor,type RegionName } from './RegionStyle';
 import { hash2 } from './TerrainNoise';
 import { tileByKey, allTiles, TILE_FLAT_SAND, TILE_PLATFORM_SAND, TILE_WATER, TILE_PIT, type TileDef, type TileGenRole } from './Tiles';
 
@@ -22,6 +23,7 @@ import { tileByKey, allTiles, TILE_FLAT_SAND, TILE_PLATFORM_SAND, TILE_WATER, TI
 
 /** 组级调色板（融合原 RegionTheme：hue/sat/light 偏移；作用于本组所有地块） */
 export interface GroupPalette {
+  region?:RegionName;
   /** 色相偏移（叠加到 resolveTileLook(td).baseHsl.h 后取 fract=材质一级底色） */
   hueShift: number;
   /** 饱和度系数 */
@@ -60,8 +62,9 @@ export interface GroupDef {
  * ★ 应用组调色板到地块 HSL（融合原 RegionTheme 的 HSL 调制）。
  * mix=1 全量；水/坑等语义色传 SEMANTIC_THEME_MIX 保可读性。
  */
-export function applyGroupTintHsl(hsl: { h: number; s: number; l: number }, p: GroupPalette | undefined, mix = 1): { h: number; s: number; l: number } {
+export function applyGroupTintHsl(hsl: { h: number; s: number; l: number }, p: GroupPalette | undefined, mix = 1, id?:number): { h: number; s: number; l: number } {
   if (!p) return hsl;
+  if(p.region && id!==undefined)return regionColor(p.region,id)??hsl;
   return {
     h: (((hsl.h + p.hueShift * mix) % 1) + 1) % 1,
     s: Math.min(1, hsl.s * (1 + (p.satMul - 1) * mix)),
@@ -97,6 +100,9 @@ const ROLE_DEFAULT: Record<TileGenRole, TileDef> = {
 
 const NEUTRAL_PALETTE: GroupPalette = { hueShift: 0, satMul: 1, lightMul: 1 };
 const NEUTRAL_GEN: GroupGen = { densityBias: 0, waterMul: 1, pitMul: 1 };
+// Version 2 chooses by whole landform, never by legacy per-chunk lottery.
+regionNames.forEach((key,i)=>registerGroup({key,label:regionLabels[i],weight:0,members:{},
+  palette:{...NEUTRAL_PALETTE,region:key}}));
 
 registerGroup({
   key: 'foundation', label: '基石',

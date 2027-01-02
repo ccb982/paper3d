@@ -78,6 +78,8 @@ export interface FxStudioSpec {
   readonly groundSurface?:(x:number,z:number)=>number;
   /** Game-owned persistent effect: continuous playback until dispose. */
   readonly sustain?:boolean;
+  /** Nonessential landscape ambience may be reclaimed for a gameplay cue. */
+  readonly ambient?:boolean;
 }
 export interface FxStudioHandle extends FxHandle {
   readonly kind:'studio'; readonly active:boolean; readonly visible?:boolean;

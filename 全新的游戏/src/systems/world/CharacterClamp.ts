@@ -8,6 +8,7 @@
 // 玩家载具贴地桥接（clampVehicle）仍由 WorldMode 提供（载具是玩法特例）。
 // ============================================================
 
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 import { simNow } from '../../services/SimClock';
 import type { CharacterBase } from '../../entity/CharacterBase';
 import type { RasterMap } from '../../services/map/RasterMap';
@@ -20,14 +21,34 @@ export interface CharacterClampDeps {
   player: CharacterBase;
   /** 玩家载具贴地桥接（WorldMode.clampVehicle；多采样抬高 + 限速） */
   clampVehicle(dt: number): void;
+  onSnowStep?(p:{x:number;y:number;z:number}):void;
 
 }
 
 export class CharacterClamp {
   constructor(private readonly deps: CharacterClampDeps) {}
+  private trackTime=-1;
+  private tracksLeft=0;
 
   update(e: CharacterBase, dt: number): void {
     // ★ 死亡等待复活：冻结在死亡地点（不贴地/不重复判死），复活时统一传送回出生点
+    const snow=this.deps.raster.snow;
+    const player=e===this.deps.player;
+    const riding=player&&!!(e as {rideVehicle?:boolean}).rideVehicle;
+    if(snow?.active){
+      const onFoot=!e.dead&&!riding&&!e.isClimbing&&!e.isTerrainClimbing&&!e.airborne&&!e.controller.isAirborne();
+      if(player){
+        if(snow.walk(e,e.position,onFoot,!!(e as {fallen?:boolean}).fallen))
+          this.deps.onSnowStep?.(e.position);
+      }else{
+        // Never spend a crowd-sized terrain update on distant silhouettes.
+        // Physics still samples the same snow for all bodies.
+        const t=simNow(),p=this.deps.player.position,q=e.position;
+        if(t!==this.trackTime){this.trackTime=t;this.tracksLeft=MOBILE_RUNTIME?1:2;}
+        if(!onFoot||(p.x-q.x)**2+(p.z-q.z)**2>18**2)snow.forget(e);
+        else if(this.tracksLeft>0&&snow.walk(e,q,true))this.tracksLeft--;
+      }
+    }
     if (e.dead) return;
     // ★ 攀爬中：位置由 CharacterBase 的攀爬插值接管（贴地不抢）
     if (e.isClimbing) return;
@@ -48,7 +69,7 @@ export class CharacterClamp {
     // ★ 空中态不钉地形：真实跳跃（空格）让 y 由 CharacterBase 的抛物线结算，
     //   落地瞬间再回落贴地；否则会把跳起来的角色钉回地面、无法跃过 0.5 高差。
     if (e.controller.isAirborne()) return;
-    if (e === this.deps.player && (this.deps.player as { rideVehicle?: boolean }).rideVehicle) {
+    if (riding) {
       this.deps.clampVehicle(dt);
       return;
     }

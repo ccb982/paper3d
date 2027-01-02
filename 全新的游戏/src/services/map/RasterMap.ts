@@ -30,6 +30,7 @@ import {
   type BlockSource,
 } from "./Refinements";
 import { envelopeLevelAt, PATCH_DEPTH } from "./FaceBuild";
+import {SnowField} from './SnowField';
 import {physicalSurfaceTopAt,slabCeilingAt} from "../physics/StaticObstacleRegistry";
 import { planPlatformAprons, apronBandHeightAt, type ApronEdge } from "./decor/PlatformApron";
 import { planCementPlinths, cementPlinthHeightAt, type CementPlinthTile } from "./decor/CementPlinth";
@@ -153,7 +154,7 @@ export class RasterMap {
       + deepBytes(this.apronEdgeCache) + deepBytes(this.plinthTileCache)
       + deepBytes(this.surfaceCornerCache) + deepBytes(this.harvestedStore)
       + deepBytes(this.propHarvestCounts) + deepBytes(this.crystalCollected)
-      + deepBytes(this.meteorBreaches) + deepBytes(this.roofDamage);
+      + deepBytes(this.meteorBreaches) + deepBytes(this.roofDamage) + this.snow.bytes;
   }
 
   /** 注册探针（类定义期执行一次；闭包内取当前实例，构造函数/换代都不影响） */
@@ -162,6 +163,8 @@ export class RasterMap {
   }
   /** 上次 beginDay 的天数（同一天重复进入不重置晶体；换天才清） */
   private dayStamp = -1;
+  /** Transient snow is intentionally absent from exportPersistState and the terrain worker. */
+  readonly snow = new SnowField(this);
   /** ★ 距离卸载外扩边距：数据环 radius + 此值之外的 chunk 释放（回程确定性重生成） */
   private static readonly UNLOAD_MARGIN = 2;
   /** ★ 数据加载预算：跨 chunk 一步最多同步生成 N 块（余量下帧继续，防生成尖峰）
@@ -319,6 +322,7 @@ export class RasterMap {
 
   /** ★ 天结束统一回收（世界重建；seed 确定性保证每天地形一致） */
   clearAll(): void {
+    this.snow.reset();
     this.chunks.clear();
     this.cells.clear();
     this.cellOf.clear();
@@ -471,6 +475,7 @@ export class RasterMap {
     if (day === this.dayStamp) return;
     this.plantDamage.clear();
     this.dayStamp = day;
+    this.snow.beginDay(day);
     this.crystalCollected.clear();
   }
 
@@ -613,7 +618,8 @@ export class RasterMap {
    * Terrain generation/meshing/excavation deliberately continue to use terrain-only height. */
   standingHeightAt(x:number,z:number,footY:number,stepRise=EDGE_CLIFF_BAND,excludeEntityId?:number):number{
     const terrain=this.surfaceHeightAtFor(x,z,footY),physical=physicalSurfaceTopAt(x,z,footY,stepRise,1.6,excludeEntityId);
-    return physical===null?terrain:Math.max(terrain,physical);
+    const ground=terrain+this.snow.depthAt(x,z,terrain);
+    return physical===null?ground:Math.max(ground,physical);
   }
 
   /** Permanent placement uses the same terrain and physical support index,
@@ -826,6 +832,8 @@ export class RasterMap {
     // 台座存在性不依赖损伤。仅高度随承托面重算；局部包络场跨区块，
     // 邻块的队列重建亦会通知失效，避免视觉/碰撞/查询分别读不同计划。
     this.invalidateCementPlinthSupport(cx,cz);
+    if(changed&&this.snow.onExcavate)for(const c of cells)
+      this.snow.onExcavate(cx*CHUNK_SIZE+c.lx,cz*CHUNK_SIZE+c.lz);
     return changed;
   }
 

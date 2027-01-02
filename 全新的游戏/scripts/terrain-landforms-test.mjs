@@ -69,7 +69,8 @@ for (let rz=-4;rz<=24;rz++) for(let rx=-5;rx<=22;rx++) {
   for(let i=0;i<span*span;i++){
     const x=xAt(i),z=zAt(i),h=raster.heightAt(x,z);
     const cell=region.sample(Math.floor(x/4),Math.floor(z/4));
-    assert.ok(Number.isFinite(h)&&h===cell.height && h>=(kind==='abyss'?-52:kind==='cave'?-6:kind==='gorge'?-14:kind==='river'?RIVER_DATUM-2:-2) && h<=64,tag);
+    const caveFloor=region.deepMine && cell.surface==='caveFloor' && cell.cap!==undefined ? -42 : -6;
+    assert.ok(Number.isFinite(h)&&h===cell.height && h>=(kind==='abyss'?-52:kind==='cave'?caveFloor:kind==='gorge'?-14:kind==='river'?RIVER_DATUM-2:-2) && h<=64,tag);
     heights.push(h);materials.push(cell.surface);
   }
   const top=Math.max(...heights), foot=0;

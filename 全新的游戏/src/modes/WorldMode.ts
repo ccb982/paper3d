@@ -17,6 +17,7 @@ import { SaveSystem } from '../core/SaveSystem';
 import { grantDeveloperReward,developerEnabled,isDeveloperPanelOpen,type DeveloperKind,type DeveloperBoss,type DeveloperDisaster,type DeveloperResult } from '../services/debug/DeveloperCommands';
 import {createInputActions} from '../platform/input/InputActions';
 import { RelayEncounter } from './world/RelayEncounter';
+import { RegionalEncounter } from './world/RegionalEncounter';
 import { ChestEncounter } from './world/ChestEncounter';
 import { DisasterEncounter } from './world/DisasterEncounter';
 import { FieldEffects } from '../services/fx/FieldEffects';
@@ -275,6 +276,7 @@ export class WorldMode implements IGameMode {
   /** ★ 刷怪 / 波次 / LOD 升降格 / 威胁告警（2026-09-18 迁出 → systems/spawn/WorldSpawner） */
   private spawner!: WorldSpawner;
   private relay?: RelayEncounter;
+  private regional?:RegionalEncounter;
   private chests?: ChestEncounter;
   private disasters?: DisasterEncounter;
   private fieldFx?:FieldEffects;
@@ -888,6 +890,7 @@ export class WorldMode implements IGameMode {
     // ★ 模式层下沉系统：入水表现 + 贴地/悬停/掉坑结算（行为与旧 WorldMode 私有方法一致）
     this.waterFx = new WaterFx(this.raster);
     this.charClamp = new CharacterClamp({
+      onSnowStep:p=>this.regional?.step(p),
       raster: this.raster,
       player: this.player,
       clampVehicle: (d) => this.clampVehicle(d),
@@ -1124,7 +1127,13 @@ export class WorldMode implements IGameMode {
       this.player, text => this.worldUIManager.showNotice(text, 5),()=>this.drones,renderManager.fxRuntime??undefined);
     if (!this.bossRun) this.chests = new ChestEncounter(ctx.scene, ctx.session, this.raster, this.itemManager, this.entities,
       this.player, text => this.worldUIManager.showNotice(text, 9),g=>this.onDialogueGrant(g));
+    if (!this.bossRun) this.regional=new RegionalEncounter({
+      scene:ctx.scene,player:this.player,raster:this.raster,entities:this.entities,swarm:this.swarm,
+      chunks:this.chunks,host:groundHost,fires:this.landingFire.fires,
+      notice:(text,seconds)=>this.worldUIManager.showNotice(text,seconds),
+    });
     if (!this.bossRun) this.disasters = new DisasterEncounter({
+      nearHeater:(x,y,z)=>this.regional?.nearHeater(x,y,z)??false,
       session:ctx.session, scene:ctx.scene, player:this.player, ship:this.ship, entities:this.entities,
       swarm:this.swarm, raster:this.raster, chunks:this.chunks, fires:this.landingFire.fires, spellWalls:this.spellWalls,
       notice:(text,seconds)=>this.worldUIManager.showNotice(text,seconds),
@@ -1410,7 +1419,11 @@ export class WorldMode implements IGameMode {
       bullets: this.bullets,
       // ★ 全部子弹池（地形兜底扫掠用；玩家/友军/敌方弹走同一条判据）
       allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts, this.turretBullets],
-      onSceneContact: (from,to) => { this.landingFire.fires.touch(from,to); },
+      onSnowContact:(a,b,impact)=>this.regional?.snowContact(a,b,impact),
+      onSceneContact: (from,to) => {
+        this.landingFire.fires.touch(from,to);
+        this.regional?.onShot(from,to);
+      },
       chunks: this.chunks,
       spawnSentinelAt: (x, z, y) => this.spawnSentinelAt(x, z, y),
       spawnItemDrops: (impact) => this.spawnItemDrops(impact),
@@ -1792,10 +1805,12 @@ export class WorldMode implements IGameMode {
     // ★ 小游戏（校队检测 alignment_trial 等）运行中：鼠标归小游戏、世界输入不消费
     const miniGameRunning = isMiniGameRunning();
     const repairing = this.relay?.locksPlayer;
-    const uiLocked = developerOpen || relayHelpOpen || inInterior || talking || miniGameRunning || repairing || !!this.player.cold?.frozen;
+    const locked = developerOpen || relayHelpOpen || inInterior || talking || miniGameRunning || repairing || !!this.player.cold?.frozen;
+    const uiLocked = locked || this.player.fallen;
     if (this.phase === 'explore' && !this.shipDestroyed) {
       this.relay?.scan(dt, this.ship.position, !uiLocked && !this.worldUIManager.hasModalOpen);
       this.chests?.scan(dt, !uiLocked && !this.worldUIManager.hasModalOpen);
+      this.regional?.scan(dt,!uiLocked&&!this.worldUIManager.hasModalOpen);
     }
 
     // ★ Tab 打开/关闭背包（舰内同样可用）；Q 打开/关闭世界地图（读持久小地图表）——用户定 2026-09-30
@@ -1855,7 +1870,7 @@ export class WorldMode implements IGameMode {
     //   沿触发（**不能 held**：舱内 F 出舱后，若仍 held 会当帧再次进舱 → "按 F 又进舰船里"）
     const manualRepair=this.binding.consumeManualInteract();
     if (this.binding.consumeInteract() && this.phase === 'explore' && !this.player.dead &&
-        (!this.player.cold?.frozen || this.relay?.busy) &&
+        ((!this.player.cold?.frozen && !this.player.fallen) || this.relay?.busy) &&
         !this.shipDestroyed && !talking && !miniGameRunning && !this.worldUIManager.hasModalOpen && !this.relay?.interact(manualRepair) && !this.chests?.interact()) {
       // ★ 炮台收回优先（2026-12-14）：站在炮台旁按 F = 收回背包（不误触进舰）
       const p1 = this.player.position;
@@ -1864,7 +1879,10 @@ export class WorldMode implements IGameMode {
       else if (nearTurret) this.recallTurret(nearTurret);
       else if (this.nearbyNpc) this.startNpcDialogue(this.nearbyNpc);
       else if (this.nearbyVisitor) this.startVisitorDialogue(this.nearbyVisitor);
-      else if (!this.enterShipInterior() && this.canSummonZcHere()) this.startZcSummon();
+      else if (!this.enterShipInterior()) {
+        if (this.canSummonZcHere()) this.startZcSummon();
+        else this.regional?.interact();
+      }
     }
     // ★ 交互提示（对话中隐藏；炮台 > NPC/访客 > 舰船）
     {
@@ -1887,6 +1905,8 @@ export class WorldMode implements IGameMode {
       else if (nearShip) this.worldUIManager.setBoardPrompt(true);
       else if (!this.worldUIManager.hasModalOpen && this.canSummonZcHere() && !this.player.controlLocked) {
         this.worldUIManager.setBoardPrompt(true, '召唤ZC');
+      } else if(this.phase==='explore'&&this.regional?.prompt&&!this.shipDestroyed) {
+        this.worldUIManager.setBoardPrompt(true,this.regional.prompt);
       } else this.worldUIManager.setBoardPrompt(false);
     }
 
@@ -2134,7 +2154,8 @@ export class WorldMode implements IGameMode {
     //   先于实体管线，保证本帧 syncRender 使用新位置。
     const _e0 = performance.now();
     // One input-frame snapshot for both companion focus and the later player action.
-    const handsFree = !repairing && !this.relay?.locksPlayer && !this.player.cold?.frozen;
+    this.player.footingLocked=locked||!!this.relay?.locksPlayer||this.worldUIManager.hasModalOpen;
+    const handsFree = !repairing && !this.relay?.locksPlayer && !this.player.cold?.frozen && !this.player.fallen;
     this.playerAim.beginFrame(this.camera,this.vis,this.phase==='explore'&&!this.player.dead&&!uiLocked&&handsFree&&!this.worldUIManager.isMapPanelOpen);
     if (this.drones.length > 0) {
       // ★ 祖宗共享流体：每帧只步进一次（有存活祖宗时），且 30Hz 节流省 GPU
@@ -2413,8 +2434,10 @@ export class WorldMode implements IGameMode {
     }
     // Advance existing fires first. Newly crossed impacts already carry their elapsed time.
     if(this.phase==='explore')this.chunks.vegetation.update(dt,this.landingFire.fires,this.spellWalls,renderManager.fxRuntime,this.vis);
-    if (this.phase==='explore' && !this.returning && !this.shipDestroyed)
+    if (this.phase==='explore' && !this.returning && !this.shipDestroyed){
       this.disasters?.update(dt,this.vis);
+      this.raster.snow.advance(dt,this.disasters?.snowWind??0);
+    }
     if (this.session && !this.shipDestroyed && isShipDestroyed(this.session)) {
       this.shipDestroyed = true;
       // ★ 结算/复活等待期世界冻结（update 直接 return）→ 昼夜同步冻结，
@@ -2469,6 +2492,8 @@ export class WorldMode implements IGameMode {
     this.landingFire.update(dt,renderManager.fxRuntime,this.vis);
     this.spellWalls.present(renderManager.fxRuntime,this.vis,this.scene);
     this.potatoFields.present(renderManager.fxRuntime,this.vis,this.scene);
+    if(this.phase==='explore')
+      this.regional?.present(dt,this.returning||this.shipDestroyed?null:renderManager.fxRuntime,this.vis);
     renderManager.fxRuntime?.update(dt,this.camera??undefined,this.vis,this.phase==='explore');
     const _t6 = performance.now();
 
@@ -2603,6 +2628,8 @@ export class WorldMode implements IGameMode {
     this.night=undefined;
     this.disasters?.dispose();
     this.disasters=undefined;
+    this.regional?.dispose();
+    this.regional=undefined;
     this.relay?.dispose();
     this.relay = undefined;
     this.chests?.dispose();
@@ -2817,7 +2844,7 @@ export class WorldMode implements IGameMode {
   private cameraRay(){return gameCameraRay(this.camera!);}
 
   private firePlayerBullet(): void {
-    if (this.relay?.locksPlayer || this.player.cold?.frozen) return;
+    if (this.relay?.locksPlayer || this.player.cold?.frozen || this.player.fallen) return;
     // ★ 弹药槽里的消耗品：攻击键 = 使用（回血/增益等；用户定 2026-12-14）
     if (this.selectedQuickItem !== 'default' && this.itemManager) {
       const arch = this.itemManager.getArchetype(this.selectedQuickItem);
@@ -3247,7 +3274,7 @@ export class WorldMode implements IGameMode {
     if (!dp) return;
     const q = this.selectedQuickItem;
     const tool=this.buildingTool;
-    if(this.phase!=='explore'||this.player.dead||this.player.controlLocked||this.player.cold?.frozen||
+    if(this.phase!=='explore'||this.player.dead||this.player.controlLocked||this.player.cold?.frozen||this.player.fallen||
        this.relay?.locksPlayer||this.shipDestroyed||this.returning||this.dialogue?.isActive||isMiniGameRunning()||
        isDeveloperPanelOpen()||this.worldUIManager?.hasModalOpen||this.worldUIManager?.isRelayHelpOpen||
        this.worldUIManager?.isMapPanelOpen||this.worldUIManager?.isAllyRosterOpen){
@@ -3541,7 +3568,7 @@ export class WorldMode implements IGameMode {
   /** ★ 选格（点击 / 数字键 1-6；0 = 基础子弹）。
    *  点当前已选中的槽 = 取消选中（回基础子弹），因为基础子弹不占栏。 */
   private selectQuickSlot(index: number): void {
-    if (this.relay?.locksPlayer || this.player.cold?.frozen) return;
+    if (this.relay?.locksPlayer || this.player.cold?.frozen || this.player.fallen) return;
     if (index <= 0 || index > this.quickSlots.length) {
       this.selectedSlot = 0;
       this.selectedQuickItem = 'default';
@@ -4219,6 +4246,21 @@ export class WorldMode implements IGameMode {
       this.session.story.flags[`${spaceId}_cleared`] = 1;
       SaveSystem.save(this.session);
     }
+    if (spaceId === 'rabbit_field' && (result.outcome === 'win' || result.outcome === 'lose')) {
+      this.showTutouResultDialogue(result.outcome === 'win');
+    }
+  }
+
+  /** 兔头 DPS 检测结算台词：达标 super~big~cup!!!；未达标 臭中杯。 */
+  private showTutouResultDialogue(pass: boolean): void {
+    if (!this.dialogue) return;
+    const treeId = pass ? 'visitor_tutou_pass' : 'visitor_tutou_fail';
+    if (this.dialogue.start(treeId)) {
+      this.player.controlLocked = true;
+      const v = this.visitorManager?.insiders.find(x => x.def.id === 'tutou');
+      if (v) v.faceToward(this.player.position.x, this.player.position.z);
+      eventBus.emit('dialogue', { id: treeId });
+    }
   }
 
   // ============================================================
@@ -4561,7 +4603,7 @@ export class WorldMode implements IGameMode {
   private setPhase(next: 'sail' | 'explore' | 'interior'): void {
     if(next!=='explore')this.sceneryPhysics?.clear();
     if (next !== 'explore') this.disasters?.shelter();
-    if (next !== 'explore') { this.relay?.leave(); this.chests?.leave(); }
+    if (next !== 'explore') { this.relay?.leave(); this.chests?.leave(); this.regional?.leave(); }
     this.crystalFall.reset();
     this.phase = next;
     this.night?.setHidden(next!=='explore');

@@ -117,6 +117,7 @@ export class SwarmSystem {
   /** ★ 非击杀离场订阅（recycled/despawned：账本存活 −1） */
   private readonly removedUnsub: () => void;
   readonly pool = new AgentPool();
+  terrainTempo?: (x:number,y:number,z:number)=>number;
   /** Keyed by persistent enemy id, including while the unit changes carrier. */
   coldByUid?:ReadonlyMap<number,import('../world/Blizzard').ColdState>;
   /** ★ 步骤 5：小队注册表 + 队长（同质就近编队；《RTS架构.md》§5.5） */
@@ -469,7 +470,8 @@ export class SwarmSystem {
       if (p.moveAcc[i] >= moveGap) {
         const step = p.moveAcc[i];
         p.moveAcc[i] = 0;
-        driveAgent(this.driveHost, i, step*(cold?.speed??1), now);
+        const tempo=p.isAir[i]===1 ? 1 : this.terrainTempo?.(p.x[i],p.y[i],p.z[i])??1;
+        driveAgent(this.driveHost, i, step*(cold?.speed??1)*tempo, now);
         // 队长核每次重接路线用实际落脚点。普通成员仍在帧末 4Hz 汇总。
         if (p.isLeader[i]) this.squads.syncMember(p.swarmUid[i], p.hp[i], p.maxHp[i], p.x[i], p.z[i], p.lastSeenAt[i],p.y[i]);
       }

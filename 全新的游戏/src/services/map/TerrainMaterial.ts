@@ -27,11 +27,11 @@
 
 import { simNow } from '../SimClock';
 import * as THREE from 'three';
-import { winter,squall } from '../render/BlizzardWeather';
+import { winter,squall,groundSnow } from '../render/BlizzardWeather';
 import {METEOR_GLSL,meteorUniforms} from '../render/MeteorLighting';
 import { TERRAIN_RAW_POSITIONS } from '../../platform/RuntimeBudget';
 import { terrainSurfaceUniform, TERRAIN_SURFACE_GLSL } from './TerrainSurface';
-import { SURFACE_LAYERS, materialFnIndex, TERRAIN_QUIET, FRACTURE } from './TerrainSurfaceCatalog';
+import { BASE_SURFACES, materialFnIndex, TERRAIN_QUIET, FRACTURE } from './TerrainSurfaceCatalog';
 export { materialFnIndex };
 import { PATCH_DECOR_GLSL } from './PatchDecor';
 import { LOD_RANGES } from '../visibility';
@@ -127,7 +127,7 @@ const registry = new Set<TerrainMaterial>();
 export const MATERIAL_SLOTS = 32;
 
 // 墙面不能复用顶面的低频色图，保留与 materialLow 对应的慢变化部分。
-const MATERIAL_LOW_DISPATCH = SURFACE_LAYERS
+const MATERIAL_LOW_DISPATCH = BASE_SURFACES
   .map((name, i) => name === 'water' || name === 'pebble' ? '' :
     `    if (fn == ${i}) low=mat_${name}_lo(f,w,id);`)
   .join('\n');
@@ -136,6 +136,7 @@ const MATERIAL_LOW_DISPATCH = SURFACE_LAYERS
  * 每 chunk 材质渲染配置（ChunkManager 从块数据构建；基色/参数全部打包成数组）
  */
 export interface TileRenderConfig {
+  regionIndex?:number;
   /** 15×15 块 id 微纹理（R8，Nearest，flipY=false） */
   tileIds: THREE.DataTexture;
   /** vec4×N：OKLab 基色 (L,C,H) + roughness（★ 感知均匀空间，见 colorLab） */
@@ -185,7 +186,8 @@ interface TableEntry{texture:THREE.DataTexture;refs:number}
 const tablePool=new WeakMap<object,TableEntry>();
 const defaultTableKey={};
 function materialBindings(cfg?:TileRenderConfig):{uniforms:Record<string,THREE.IUniform>;release?:()=>void;texture:boolean}{
-  if(!useMaterialTableTexture)return {texture:false,uniforms:{
+  const uRegion={value:cfg?.regionIndex??0};
+  if(!useMaterialTableTexture)return {texture:false,uniforms:{uRegion,
     uMatBaseLCH:{value:cfg?.base??new Float32Array(MATERIAL_SLOTS*4)},
     uMatJitter:{value:cfg?.jitter??new Float32Array(MATERIAL_SLOTS*4)},
     uMatSurface:{value:cfg?.surface??new Float32Array(MATERIAL_SLOTS*4)},
@@ -203,7 +205,7 @@ function materialBindings(cfg?:TileRenderConfig):{uniforms:Record<string,THREE.I
     entry={texture,refs:0};tablePool.set(key,entry);
   }
   const current=entry;current.refs++;
-  return {texture:true,uniforms:{uMatTable:{value:current.texture}},release:()=>{if(--current.refs===0){current.texture.dispose();tablePool.delete(key);}}};
+  return {texture:true,uniforms:{uRegion,uMatTable:{value:current.texture}},release:()=>{if(--current.refs===0){current.texture.dispose();tablePool.delete(key);}}};
 }
 
 export const MATERIAL_GLSL = /* glsl */ `
@@ -614,6 +616,7 @@ const FRAGMENT_MAIN = /* glsl */ `
         uniform vec2 uSunSide;
         uniform float uSunDay;
         uniform vec3 uWinter;
+        uniform vec4 uGroundSnow;
         uniform vec4 uSquall;
         uniform vec3 uAmbientColor;
         uniform vec3 uSunColor;
@@ -631,7 +634,8 @@ const FRAGMENT_MAIN = /* glsl */ `
           vec4 decal = texture2D(uAlbedo, vUv);
           vec3 alb = decal.rgb * vColor;
           vec3 lm = texture2D(uLightmap, vUv).rgb;      // r=直射 / g=AO / b=伪AO
-          int id = int(texture2D(uTileIds, vUv).r * 255.0 + 0.5);
+          vec4 tile=texture2D(uTileIds,vUv)*255.;
+          int id=int(tile.r+.5);
 
           vec3 lowLin = texture2D(uMatLow, vUv).rgb;
           float distCam = length(cameraPosition - vWp);
@@ -656,7 +660,7 @@ const FRAGMENT_MAIN = /* glsl */ `
             }
             alb*=1.+(.21*edge-.55*core)*min(mask,1.)*fade;
           }
-          SurfaceSample detail = terrainSurface(vWorld, id, distCam);
+          SurfaceSample detail = terrainSurface(vWorld,id,distCam,false,tile.gba);
           vec3 baseLch = oklabToLch(linear2oklab(max(lowLin, vec3(0.0))));
           vec4 low = vec4(baseLch, 0.0);
           low += stripeDeco(baseLch, vWorld, id);
@@ -692,6 +696,8 @@ const FRAGMENT_MAIN = /* glsl */ `
           if (vPw > .001) alb *= patchDecor(vWorld, vPw, detail.lch.x);
           vec3 lit = base * alb * (uAmbientColor * skyVisibility(lm.g * ao, uSunDay) + uSunColor * d);
 
+          // Physical glints move with the view. Keep the broad albedo still.
+          lit+=detail.glow*(1.-smoothstep(.01,.48,vPw));
           float rough = mix(matBase(id).w-.24*detail.wear, .14, detail.wet);
           vec3 V = normalize(cameraPosition - vWp);
           float spec = matSurface(id).x;
@@ -700,14 +706,20 @@ const FRAGMENT_MAIN = /* glsl */ `
             spec *= mix(.24,1.,detail.wet);
           if (spec > 0.001) {
             vec3 H = normalize(L + V);
-            float power = mix(48.0, 8.0, rough);          // 粗糙→模糊高光，光滑→锐利
+            float power = uRegion==0?mix(48.,8.,rough):mix(112.,10.,rough);          // 粗糙→模糊高光，光滑→锐利
             // 直射高光也受遮挡。积尘处保留漫反射，避免阴影里泛出一层白光。
             float incident = smoothstep(.08,.74,lm.r)*max(dot(N,L),0.);
             lit += uSunColor * incident * spec * (.75+.65*detail.wear) * pow(max(dot(N, H), 0.0), power);
           }
           float fres = matSurface(id).y;
           if (fres > 0.001) {
-            lit += uAmbientColor * lm.g * fres * pow(1.0 - max(dot(N, V), 0.0), 3.0) * .72;
+            float grazing=pow(1.-clamp(dot(N,V),0.,1.),3.);
+            lit+=uAmbientColor*lm.g*fres*grazing*.72;
+            if(uRegion!=0&&detail.wet>.001){
+              // Partial sky reflection on polished, wet or vitreous inclusions.
+              float sky=max(0.,reflect(-V,N).y);
+              lit+=uAmbientColor*lm.g*detail.wet*(.035+.17*grazing)*sky;
+            }
           }
           float emis = matSurface(id).z;
           if (emis > 0.001) {
@@ -747,15 +759,19 @@ const FRAGMENT_MAIN = /* glsl */ `
             lit += base * lodE * mix(8.0,4.2,uSunDay) * distBand * glance * sunLayer * idJit;
           }
 
-          if (uWinter.y > .001) {
+          // Close-up snow is real geometry. The far approximation must not
+          // recolour the substrate in footprints and projectile furrows.
+          float coverAmount=uGroundSnow.z>0.?uGroundSnow.w:uWinter.y;
+          if (coverAmount > .001 && id!=2 && id!=4) {
             vec2 downwind=vec2(dot(vWorld,vec2(.925,.38)),dot(vWorld,vec2(-.38,.925)));
             float drift=.68*vnoise2(downwind*vec2(.11,.48))+.32*vnoise2(downwind*vec2(.38,1.7));
             if(uSquall.z>.03&&distCam<50.){
               float sweep=vnoise2(downwind*vec2(.21,1.1)-vec2(uSquall.x*2.42,0.));
               drift+=.32*uSquall.z*(sweep-.5)*(1.-smoothstep(20.,50.,distCam));
             }
-            float cover = smoothstep(.05,.73, uWinter.y + .76*(drift-.5));
-            cover *= smoothstep(.0,.36,uWinter.y)*smoothstep(.1,.82,Nw.y);
+            float cover = smoothstep(.05,.73, coverAmount + .76*(drift-.5));
+            cover *= smoothstep(.0,.36,coverAmount)*smoothstep(.1,.82,Nw.y);
+            if(uGroundSnow.z>0.)cover*=smoothstep(.73,1.,length(vWorld-uGroundSnow.xy)/uGroundSnow.z);
             float ambientSnow = (.19+.81*uSunDay)*(.45+.25*lm.g+.17*lm.r+.21*drift);
             vec3 snow = mix(vec3(.40,.57,.78),vec3(.90,.96,1.),drift)*ambientSnow;
             lit = mix(lit,snow,cover*.89);
@@ -774,6 +790,7 @@ const CAVE_ROOF_FRAG = /* glsl */ `
   uniform vec3 uSunDir;
   uniform float uSunDay;
   uniform vec3 uWinter;
+  uniform vec4 uGroundSnow;
   uniform vec3 uAmbientColor;
   uniform vec3 uSunColor;
   varying vec3 vWp;
@@ -787,7 +804,7 @@ const CAVE_ROOF_FRAG = /* glsl */ `
     // 竖直截面按法线主轴选取 zy 或 xy，避免斜面法线变化导致整块纹理跳动。
     vec2 p=abs(Nw.y)>.65?vWp.xz:vec2(abs(Nw.x)>abs(Nw.z)?vWp.z:vWp.x,vWp.y);
     vec2 field=shadeField(p);
-    SurfaceSample detail=terrainSurface(p,roofId,length(cameraPosition-vWp));
+    SurfaceSample detail=terrainSurface(p,roofId,length(cameraPosition-vWp),abs(Nw.y)<=.65);
     vec3 base=surfaceColor(oklchShade(p,roofId,field), detail);
     vec3 N=surfaceNormal(Nw,detail.slope,abs(Nw.y)>.65);
     float ao=mix(1.0,smoothstep(-.30,.30,field.x),${TERRAIN_QUIET.pseudoAo});
@@ -797,8 +814,10 @@ const CAVE_ROOF_FRAG = /* glsl */ `
     // ceilings get dim indirect daylight; no sunlight through the ceiling.
     float direct=mix(.32+.22*dir,.72+.18*dir,top)*(1.-.88*bottom);
     vec3 lit=base*vColor*(uAmbientColor*skyVisibility(ao,uSunDay)+uSunColor*direct);
-    if(uWinter.y>.001){
-      float cover=top*.65*uWinter.y;
+    float weather=uGroundSnow.z>0.?uGroundSnow.w:uWinter.y;
+    if(weather>.001){
+      float cover=top*.65*weather;
+      if(uGroundSnow.z>0.)cover*=smoothstep(.73,1.,length(vWp.xz-uGroundSnow.xy)/uGroundSnow.z);
       lit=mix(lit,vec3(.33,.53,.75)*(.17+.83*uSunDay),cover);
     }
     gl_FragColor=vec4(lit,1.);
@@ -824,7 +843,7 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
     super({
       defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{})},
       uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
-        uWinter:winter,uSquall:squall,...meteorUniforms,
+        uWinter:winter,uSquall:squall,uGroundSnow:groundSnow,...meteorUniforms,
         uSurfaces: terrainSurfaceUniform(),
         uAlbedo: { value: albedo },
         uLightmap: { value: lightmap },
@@ -992,8 +1011,12 @@ const WALL_FRAG = /* glsl */ `
   #include <common>
   #include <fog_pars_fragment>
   void main() {
-    int id = int(texture2D(uTileIds, vUv).r * 255.0 + 0.5);
+    vec4 tile=texture2D(uTileIds,vUv)*255.;
+    int id=int(tile.r+.5);
     bool isWaterWall = (id == 4);   // ★ 水体侧壁（id 4 = water）独立路径
+    // The wall inherits the upper tile id. Grass on a mountain shoulder
+    // must not extend forty metres down into the working face.
+    if(uRegion==1 && vWpos.y < -3. && (id==11||id==12||id==17||id==19))id=23;
 
     vec3 Nw = normalize(cross(dFdx(vWpos), dFdy(vWpos)));
     vec2 vTex = vec2(abs(Nw.x)>abs(Nw.z)?vWpos.z:vWpos.x,vWpos.y);
@@ -1009,7 +1032,7 @@ const WALL_FRAG = /* glsl */ `
     vec3 lm = texture2D(uLightmap, isWaterWall ? vUvC : vUv).rgb;
     vec2 field = shadeField(vTex);
     float distCam = length(cameraPosition - vWpos);
-    SurfaceSample detail = terrainSurface(vTex, id, distCam);
+    SurfaceSample detail = terrainSurface(vTex,id,distCam,true,tile.gba);
     vec3 base = surfaceColor(oklchShade(vTex, id, field), detail);
     vec3 N = surfaceNormal(Nw,detail.slope,false);
     if (vPw > .001) alb *= mix(1.,patchDecor(vTex,vPw,detail.lch.x),${WALL_DECOR_GAIN});
@@ -1043,6 +1066,15 @@ const WALL_FRAG = /* glsl */ `
     //   光照公式对墙天然偏暗 → 材质本色直接发光，不受 AO/直射遮挡影响
     //   （水体侧壁不参与——见 isWaterWall 独立路径）
     if (!isWaterWall) lit += base * alb * uWallEmissive;
+    if(uRegion!=0&&!isWaterWall){
+      lit+=detail.glow*(1.-smoothstep(.01,.48,vPw));
+      if(detail.wet>.001){
+        vec3 eye=normalize(cameraPosition-vWpos);
+        float glancing=pow(1.-clamp(dot(eye,N),0.,1.),3.);
+        float gloss=pow(max(0.,dot(N,normalize(eye+uSunDir))),55.);
+        lit+=detail.wet*(uAmbientColor*lm.g*(.027+.14*glancing)+uSunColor*max(0.,dot(uSunDir,N))*lm.r*.14*gloss);
+      }
+    }
 
     if(uWinter.y>.001){
       float rim = .42+.10*sin(vWpos.x*1.7+vWpos.z*2.9+vWpos.y*.24);

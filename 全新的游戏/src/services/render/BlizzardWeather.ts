@@ -4,6 +4,9 @@ import { Color, Mesh, MeshStandardMaterial, Vector2, Vector3, Vector4, type Obje
 // seconds, storm deck, directional gust, whiteout pulse (all visual only).
 export const squall={value:new Vector4()};
 export const winter = { value:new Vector3() };
+// XY tracks the player, Z is the geometry fade radius, W is the remaining
+// valley cover after the front has passed. Never drives cold damage or water.
+export const groundSnow={value:new Vector4()};
 export const winterRange = { value:new Vector2(80,200) };
 export const winterSky = { value:new Color() };
 

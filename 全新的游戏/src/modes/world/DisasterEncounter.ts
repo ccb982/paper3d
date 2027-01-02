@@ -13,7 +13,7 @@ import { renderManager } from '../../services/render/RenderManager';
 import { MeteorView, METEOR_NEAR } from '../../services/fx/MeteorView';
 import type { SpellWallPool } from '../../services/fx/SpellWallPool';
 import type { SceneFirePool } from '../../services/fx/SceneFirePool';
-import { BLIZZARD, BLIZZARD_EVENT } from '../../systems/world/Blizzard';
+import { BLIZZARD, BLIZZARD_EVENT, blizzardAt } from '../../systems/world/Blizzard';
 import { BlizzardEncounter } from './BlizzardEncounter';
 import { CharacterBase } from '../../entity/CharacterBase';
 import { GroundStationaryAlly } from '../../entity/ally/GroundStationaryAlly';
@@ -28,6 +28,7 @@ export interface DisasterWorld {
   session:GameSession; scene:Scene; player:Player; ship:ShipEntity; entities:EntityManager;
   swarm:SwarmSystem; raster:RasterMap; chunks:ChunkManager;
   fires:SceneFirePool; spellWalls:SpellWallPool;
+  nearHeater?:(x:number,y:number,z:number)=>boolean;
   notice:(text:string,seconds:number)=>void;
   flash:(strength:number)=>void;
   saveWorld:()=>void;
@@ -110,6 +111,7 @@ export class DisasterEncounter {
     if(ok){this.hazardTick=0;this.playerHazard='';}
     return ok;
   }
+  get snowWind(){return this.blizzard?blizzardAt(this.director.age).wind:0;}
   update(dt:number,vis:Visibility|null){
     const d=this.director;
     if(d.finished)return;
@@ -123,7 +125,7 @@ export class DisasterEncounter {
     }
     if(d.plan?.kind==='meteor'&&d.impacted)this.tickHazards(before,d.age);
     if(d.finished){
-      if(this.blizzard)this.world.notice('风雪已停 · 积雪消融',4);
+      if(this.blizzard)this.world.notice('风雪已停 · 山下积雪逐渐融化',4);
       this.dispose();
       return;
     }

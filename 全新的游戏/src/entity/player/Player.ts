@@ -8,6 +8,8 @@ import { CharacterBase, type CharacterBaseOptions } from '../CharacterBase';
 import type { EntityBase, EntityHitPoint } from '../EntityBase';
 import type { EntityManager } from '../EntityManager';
 import type { FrameAssetSource } from '../../services/fx/AssetSource';
+import type { SnowField } from '../../services/map/SnowField';
+import { IceFooting } from '../../systems/player/IceFooting';
 import { FTXQuad } from '../../services/render/FTXQuad';
 import { VehicleRide } from '../../systems/itemPlayback/VehicleRide';
 import { createInputActions, type InputActions } from '../../platform/input/InputActions';
@@ -25,6 +27,31 @@ export const PLAYER_ANIM_MAP:CharacterAnimMap={
 export class Player extends CharacterBase {
   /** ★ 载具乘骑（逻各斯的圆凳）：姿态/贴片/移速乘数都在此（装备 stats.vehicle 驱动） */
   readonly vehicleRide: VehicleRide;
+  snow?:SnowField;
+  footingLocked=false;
+  private floorMotion=new IceFooting();
+  private fallCenter:number|null=null;
+  get fallen(){return this.floorMotion.fallen;}
+  protected override traction=(dt:number,input:InputActions|undefined,speed:number)=>{
+    const dir=this.controller.moveDir;
+    const axis=input?Math.hypot(input.moveAxis.x,input.moveAxis.y):0;
+    return this.floorMotion.move(this.snow,this.position,dt,dir.x,dir.y,speed,axis,!!input?.held.walk,
+      this.dead||this.controlLocked||this.footingLocked||!!this.cold?.frozen||this.rideVehicle||
+      this.airborne||this.controller.isAirborne()||this.isTerrainClimbing||this.isClimbing);
+  };
+  private fallPose(){
+    const quad=this.renderer as FTXQuad|null;
+    if(!quad||this.rideVehicle){this.fallCenter=null;return;}
+    const amount=this.floorMotion.pose;
+    if(amount>0){
+      this.fallCenter??=quad.visBounds().centerH;
+      quad.setRoll(-1.51*amount);quad.setLie(-1.16*amount);
+      quad.setAnchorLift(this.fallCenter*(1-amount)+.48*amount);
+    }else if(this.fallCenter!==null){
+      this.fallCenter=null;
+      quad.setRoll(0);quad.setLie(0);quad.setAnchorLift(null);
+    }
+  }
 
   constructor(
     em: EntityManager,
@@ -123,6 +150,7 @@ export class Player extends CharacterBase {
   /** ★ 玩家死亡（不销毁主角；死亡动画 + 等待 WorldMode 倒计时复活）
    *   不再即时回血——复活血量/时机由 WorldMode 统一结算 */
   override onDeath(_source: EntityBase | null): void {
+    this.floorMotion.reset();this.fallPose();
     this.hitDyeFx.dispose();
     this.playDeathAnim();
     if (this.preDeathHp <= 0) this.preDeathHp = this.hp > 0 ? this.hp : this.maxHp * 0.5;
@@ -139,13 +167,15 @@ export class Player extends CharacterBase {
   /** ★ 死亡等待期 / 航行操船期：锁操作（输入清零；位置/物理骨架照常），恢复后接管 */
   private static _deadInput: InputActions | null = null;
   protected override onUpdate(dt: number, input?: InputActions, cameraFrame?: CameraFrame): void {
-    if (this.dead || this.controlLocked || this.cold?.frozen) {
+    if(this.isClimbing||this.rideVehicle)this.floorMotion.reset();
+    if (this.dead || this.controlLocked || this.cold?.frozen || this.fallen) {
       if (!Player._deadInput) Player._deadInput = createInputActions();
       super.onUpdate(dt, Player._deadInput, cameraFrame);
     } else {
       super.onUpdate(dt, input, cameraFrame);
     }
     // ★ 躺乘恒正面朝上（不播背面纹理：躺姿就是为了不挡准星，背面翻转会翻走构图）
+    this.fallPose();
     if (this.rideVehicle) this.anim?.setFacing('前');
   }
 }

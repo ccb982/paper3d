@@ -3,6 +3,7 @@ import { field325Corner, seedHas325 } from './TerrainPresets';
 import { pickLandform, riverColumn } from './LandformDistribution';
 import { summitCell, summitPattern, SUMMIT_FOOT } from './SummitTrail';
 import { caveCell } from './LandformCave';
+import { mineCell, type MineDetail } from './MineBranch';
 import { scatteredHousePlan,houseCell } from './ScatteredHouses';
 import { EXTRA_LANDFORM_NAMES, extraLandformCell, isExtraLandform } from './ExtraLandforms';
 
@@ -15,7 +16,7 @@ export const LANDFORM_NAMES = {
 export type Landform = keyof typeof LANDFORM_NAMES;
 export type Surface = 'lowland' | 'gravel' | 'sand' | 'shale' | 'strata' | 'rock' | 'ice' |
   'trail' | 'frost' | 'moss' | 'wall' | 'paving' | 'timber' | 'turf' | 'water' | 'mudbank' | 'caveFloor' | 'caveRock' | 'castleBrick';
-export interface Cell { height: number; surface: Surface; cap?:number; ceiling?:number; roofMaterial?:'brick'; stair?:number; chest?:number; npcRoom?:boolean; exterior?:boolean }
+export interface Cell { height: number; surface: Surface; cap?:number; ceiling?:number; roofMaterial?:'brick'; stair?:number; chest?:number; npcRoom?:boolean; exterior?:boolean; mine?:MineDetail }
 
 const clamp = (t: number) => Math.max(0, Math.min(1, t));
 function smooth(t: number): number {
@@ -213,6 +214,8 @@ export function landformForChunk(seed: number, cx: number, cz: number, side: num
   const centerX = hasRiver ? Math.round(riverAxis(seed, rx, span, centerZ))
     : ox + span / 2 - 2 + ((salt >>> 1) & 3);
   const special325=field325Corner(seed,rx,rz);
+  // A 325 corner cuts through the outer switchback. Such regions keep their original cave.
+  const deepMine=kind==='cave'&&!special325;
   const secondFord = salt & 256 ? 16 : -16;
   const peak = 48 + ((salt >>> 8) % 17);
   const snow = peak * (.53 + .14 * hash2(rx, rz, seed + 31102));
@@ -245,7 +248,14 @@ export function landformForChunk(seed: number, cx: number, cz: number, side: num
     const warp = signed(x, z, 19, seed + 31201);
     const erosion = signed(x + 3 * warp, z - 2 * warp, 9, seed + 31202);
     const detail = signed(x + erosion, z, 3.5, seed + 31203);
-    if(kind==='cave')return caveCell(u,v,salt,edge,warp,erosion,detail);
+    if(kind==='cave'){
+      const base=caveCell(u,v,salt,edge,warp,erosion,detail);
+      if(!deepMine)return base;
+      const c=mineCell(u,v,base);
+      if(!c.mine)return c;
+      const {part,dx:du,dz:dv}=c.mine;
+      return {...c,mine:{part,dx:(salt&64?dv:du)*(salt&1?1:-1),dz:(salt&64?du:dv)*(salt&8?1:-1)}};
+    }
     if (isExtraLandform(kind)) return extraLandformCell(kind, u, v, salt, edge, warp, erosion, detail);
     const c = kind === 'gorge' ? canyon(u,v,salt,warp,erosion,detail,gorge!,hasRiver,floor,edge)
       : kind === 'mesa' ? mesa(u,v,salt,warp,detail)
@@ -292,6 +302,6 @@ export function landformForChunk(seed: number, cx: number, cz: number, side: num
     x: centerX + (salt & 64 ? SUMMIT_FOOT.v : SUMMIT_FOOT.u) * (salt & 1 ? 1 : -1),
     z: centerZ + (salt & 64 ? SUMMIT_FOOT.u : SUMMIT_FOOT.v) * (salt & 8 ? 1 : -1),
   } : undefined;
-  return { kind, sample, centerX, centerZ, hasRiver, foot,
+  return { kind, sample, centerX, centerZ, hasRiver, deepMine, foot,
     ascent: kind === 'massif' ? summitPattern(salt) : undefined };
 }

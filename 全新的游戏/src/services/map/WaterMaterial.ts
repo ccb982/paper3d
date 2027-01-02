@@ -3,16 +3,8 @@
 // ============================================================
 // 语义（《地形与渲染管线架构.md》§4）：
 //   · 静止基面几何（WaterSurface）由本材质做着色/动画；水位=0，顶点 y 即世界高。
-//   · 表面（deep>=0）：预计算 FFT 海况场（WaterFFT，3 层 × 2 相位变体；
-//       烘焙在 oceanBake worker 后台跑，主线程只打包 DataTexture——加载期不卡）
-//       - 顶点位移：L0/L1 高度+choppy 滚动采样（世界连续，跨 chunk 无缝）
-//       - 片元法线/焦散/泡沫：L1/L2 层世界法线叠加
-//       - 菲涅尔 + 程序化天空反演 + Blinn 太阳高光
-//   · ★ 距离 LOD 环（《地形与渲染管线架构.md》§1 播放/静态层；2026-09-09 落地）：
-//       uLodNear(12m) 内 = 三实例 FFT 全量；近→远 smoothstep 渐隐：
-//         顶点丢 L1/L2 采样 + 波高/choppy/激荡乘 lodW → 55m 外波高 0（静态基准面）；
-//         片元丢 n1/n2 法线级联，泡沫/波形交替高光消隐。纯 shader 零几何改动，
-//         无边跳变（宽 43m 渐变带 + border 顶点本就不参与位移）。
+//   · 水面顶点用 Gerstner 波与落水扰动。片元叠加周期法线，越远越保留大形。
+//   · 高光用 GGX，依照直射和像素足印衰减，避免近岸出现成片的白条。
 //   · 坑水帘/斜边（deep<0）与 boss4D 水幕/漂浮保持原管线（旧解析波动）。
 //   · 一个全局共享实例喂所有 chunk（材质不参与地形分发）；防 chunk 重建误杀：
 //     userData.decorShared = true（ChunkManager.disposeVisual 跳过 shared 释放）。
@@ -33,7 +25,7 @@ import { makeWaveSet, updateWaveSet, packWaves, type GerstnerWave, type WaveGenO
 import { rtBytes, vramAdd, vramRemove } from '../debug/VramMeter';
 
 // ------------------------------------------------------------
-// 预计算 FFT 贴图（启动烘焙一次；Worker 后台跑 FFT，主线程只打包 DataTexture）
+// 海况的空间尺度与风力参数
 // ------------------------------------------------------------
 const OCEAN_SEED = 12345; // 海况确定性种子
 
@@ -354,15 +346,16 @@ const WATER_FRAG = /* glsl */ `
       float fragLodW = 1.0 - smoothstep(uLodNear, uLodFar, length(cameraPosition - vWorld));
 
       // --- 法线：多尺度斜率叠加（几何法线包底，保持"面"的连续性）---
-      // ★★ 法线改用**顶点的解析 Gerstner 法线**（vNormal）—— 贴图**完全不参与**水面渲染
-      //   ⇒ fract 接缝 / mipmap 串色 / 白线 全部根除（贴图留给第 2 步的离屏细节法线图）
-      vec3 N3 = normalize(vNormal);
-      // ★ 细节法线（离屏 RT；按世界坐标平铺采样 ⇒ 跨 chunk 连续、无接缝）
-      vec2 dSlope = texture2D(uDetailNormal, vWorld.xz / uDetailPeriod).xy * 2.0 - 1.0;
-      N3 = normalize(vec3(N3.x + dSlope.x * uDetailStrength, N3.y, N3.z + dSlope.y * uDetailStrength));
-      // footprint 越大 → 保留几何法线越多（远处不抖、不花）
-      float geoW = clamp(fpShade * 0.5, 0.0, 1.0);
-      N = normalize(mix(N3, vNormal, geoW * 0.18));
+      // Blend two continuous world projections of the same periodic slope
+      // texture. Rotate the slope back into world space before adding it.
+      vec2 uvDetail=vWorld.xz/uDetailPeriod;
+      mat2 turn=mat2(.8,.6,-.6,.8);
+      vec2 ripple=texture2D(uDetailNormal,uvDetail).xy*2.-1.;
+      vec2 crossWave=texture2D(uDetailNormal,turn*uvDetail*1.63+vec2(.17,.61)).xy*2.-1.;
+      vec2 dSlope=.73*ripple+.32*(crossWave*turn);
+      float filterW=(1.-smoothstep(.054,.41,fpShade))*fragLodW;
+      vec3 N3=normalize(vNormal+vec3(dSlope.x,0.,dSlope.y)*uDetailStrength*filterW);
+      N=N3;
 
       // ★ 局部落水波动斜率并入法线（波动区的反光/波光随之剧烈晃动；远距离衰减）
       {
@@ -476,11 +469,9 @@ const WATER_FRAG = /* glsl */ `
       float Vis = smithGGXCorrelated(NoV, NoL, mssA);
       float Fs = 0.02 + 0.98 * pow(1.0 - VoH, 5.0);
       float spec = D * Vis * Fs * NoL;
-      // ★ 距离 LOD：近场全量（基波 + 波形交替波光）；远场只留基波，波形交替高光渐隐
-      color += uSunColor * spec * 16.0 * uSunDay * (0.5 + 0.5 * fragLodW);
-      // 波浪朝向变化的高频波光（用同一解析法线的不同幂次近似多尺度高光）
-      color += uSunColor * spec * 6.0 * uSunDay * pow(max(dot(N3, L), 0.5), 2.0);
-      color += uSunColor * spec * 4.0 * uSunDay * pow(max(dot(N3, L), 0.5), 3.0);
+      // Compress the brightest peak of the lobe, retaining individual glints.
+      float sheen=spec*(2.3+4.4*fragLodW);
+      color+=uSunColor*uSunDay*(sheen/(1.+sheen*1.52));
 
       // 体色微面调制：波面斜率调制亮度 → 波峰亮、波谷暗，波形清楚
       float slopeLen = length(vec2(N.x, N.z));
@@ -573,8 +564,8 @@ export class WaterMaterial extends THREE.ShaderMaterial {
         uGerstnerB: { value: Array.from({ length: GERSTNER_COUNT }, () => new THREE.Vector4(0, 1, 1, 0)) },
         // ★ 离屏细节法线图（GPU Gems：render target；主 pass 一次采样）
         uDetailNormal: { value: blank },
-        uDetailPeriod: { value: MOBILE_RUNTIME?9.0:4.0 },      // ★ 细节波尺度（m）
-        uDetailStrength: { value: MOBILE_RUNTIME?0.38:0.95 },   // ★ 细节法线强度（纹理的起伏）
+        uDetailPeriod: { value: MOBILE_RUNTIME?8.0:6.7 },      // ★ 细节波尺度（m）
+        uDetailStrength: { value: MOBILE_RUNTIME?0.32:0.47 },   // ★ 细节法线强度（纹理的起伏）
         // ★ 6 个 tile 的 uv 矩形（层*2+相位）：offsetX, offsetY, scaleX, scaleY
         uAmpScale: { value: 1.0 },
         uChopScale: { value: 1.0 },

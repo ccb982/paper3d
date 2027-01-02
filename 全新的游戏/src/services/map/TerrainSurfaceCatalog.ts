@@ -9,13 +9,24 @@ export const FRACTURE = {
 export const TERRAIN_QUIET = {
   macroL: .020, midL: .005, lowOffset: .32, jitter: .45, pseudoAo: .20,
 } as const;
-export const SURFACE_LAYERS = [
+export const BASE_SURFACES = [
   'dirt', 'brick', 'grass', 'wood', 'rock', 'moss', 'water',
   'ice', 'ash', 'mud', 'pit', 'sand', 'cement', 'pebble',
 ] as const;
 
+// Regional editions only replace the filtered RG detail. They do not introduce
+// new TileDefs, low-frequency functions, sampler bindings or physical surfaces.
+export const REGIONAL_SURFACES = [
+  'orebank','litter','porcelain','basalt','cinder','windpack','glacier',
+  'limestone','quay','nacre','slate','clinker','loess',
+] as const;
+export const SURFACE_LAYERS = [...BASE_SURFACES,...REGIONAL_SURFACES] as const;
+export function regionalLayerIndex(name:typeof REGIONAL_SURFACES[number]):number{
+  return BASE_SURFACES.length+REGIONAL_SURFACES.indexOf(name);
+}
+
 export function materialFnIndex(name: string | undefined): number {
-  const index = (SURFACE_LAYERS as readonly string[]).indexOf(name ?? '');
+  const index = (BASE_SURFACES as readonly string[]).indexOf(name ?? '');
   return index;
 }
 

@@ -70,7 +70,7 @@ import {
   buildBoss4DChunk, buildBoss4DChunkPhysics, isBoss4DVoidChunk,
 } from './Boss4DArena';
 import { planChunkDecals, type PlannedDecal } from './decor/TileDecalBase';
-import { packPropVolumes } from './decor/PropShadows';
+import { packPropVolumes,fixtureShadows } from './decor/PropShadows';
 import {
   plantHeight, planChunkProps, buildPropLayer, computePropVolumes, mapDecorByKey,
   CRYSTAL_YIELD_MIN, CRYSTAL_YIELD_MAX,
@@ -80,6 +80,7 @@ import {
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
 import { isCollectibleKey } from './decor/CollectibleProps';
 import { assembleCeiling, assembleInterior } from './decor/InteriorDecor';
+import { assembleArchitecture } from './decor/RegionalArchitecture';
 import { disposeInteriorShared } from './decor/InteriorAtlas';
 import type { FurnitureBody } from './decor/InteriorBatch';
 import { PlantEnvironment } from './decor/PlantEnvironment';
@@ -713,6 +714,10 @@ export class ChunkManager {
   // 物理 = 维持每 chunk 一个合并 trimesh（分块方案实测失败，见 §17.8）；
   // 装饰保持既有语义（销毁 → pendingDecorJobs 预算化重贴地）。
   /** 原地更新地形视觉登记（key → top/wall/water mesh 引用） */
+  /** Snow borrows this chunk's lighting, never its physics or ownership of the textures. */
+  snowLighting(cx:number,cz:number){
+    return this.terrainVisuals.get(chunkKeyOf(cx,cz))?.top.material as TerrainMaterial|undefined;
+  }
   private terrainVisuals = new Map<number, { top: THREE.Mesh; wall: THREE.Mesh | null; fineS: number; sharedTop?:SharedFineMesh; sharedWall?:SharedFineMesh }>();
 
   // ---- ★ 地形补丁（§14.11 层数覆盖层） ----
@@ -1505,7 +1510,8 @@ export class ChunkManager {
       const dx = (cx * CHUNK_SIZE + CHUNK_SIZE / 2) - camX;
       const dz = (cz * CHUNK_SIZE + CHUNK_SIZE / 2) - camZ;
       const dl = Math.hypot(dx, dz) || 1;
-      const on = dl < maxD && (dx / dl) * fx + (dz / dl) * fz > cosLimit;
+      const on = (vis.top.material as THREE.Material).userData.snowActive===true ||
+        dl < maxD && (dx / dl) * fx + (dz / dl) * fz > cosLimit;
       (vis.top.material as THREE.Material).userData.lightVisible = on;
       if (vis.wall) (vis.wall.material as THREE.Material).userData.lightVisible = on;
     }
@@ -2885,7 +2891,13 @@ export class ChunkManager {
       // ★ 贴地采样 = 表驱动视觉面（含 Levels 覆盖；与角色脚底同函数）
       surfaceHeightAt: (x, z) => this.raster.surfaceHeightAt(x, z),
     });
+    // Append the two working-face deposits so ordinary collection keys stay stable.
+    for(const s of chunkData.building?.shafts??[])if(s.part==='ore'){
+      props.push({propKey:'depleted_crystal',x:s.index%15*4+2,z:Math.floor(s.index/15)*4+2,
+        y:s.y-.08,rotY:s.dx>0?0:Math.PI,scale:1,variant:0});
+    }
     const vols = computePropVolumes(props, cx, cz);
+    if(chunkData.regionalSites)vols.push(...fixtureShadows(chunkData));
     const plan: DecorPlan = { decals, props, propVolumes: packPropVolumes(vols) };
     this.decorCache.set(key, plan);
     return plan;
@@ -4164,7 +4176,8 @@ const key2 = chunkKeyOf(cx, cz);
    * 含本 chunk + 8 邻环（跨片边界处的实体仍会被探到）。
    * ★ 可选 key：只取指定类型（祖宗挖矿索敌"耗尽原石晶体"）。
    */
-  queryPropsNear(x: number, z: number, r: number, key?: string): ImpactProp | null {
+  queryPropsNear(x: number, z: number, r: number, key?: string,
+    accept?:(x:number,y:number,z:number)=>boolean): ImpactProp | null {
     if (this.boss4D || this.propRegistry.size === 0) return null;
     const baseCx = Math.floor(x / CHUNK_SIZE);
     const baseCz = Math.floor(z / CHUNK_SIZE);
@@ -4182,6 +4195,7 @@ const key2 = chunkKeyOf(cx, cz);
           const ddz = p.z - z;
           const d2 = ddx * ddx + ddz * ddz;
           if (d2 <= r2 && d2 < bestD2) {
+            if(accept&&(!accept(p.x,p.y,p.z)||this.isPropGone(p.cx,p.cz,p.index)))continue;
             bestD2 = d2;
             best = {
               key: p.key, x: p.x, y: p.y, z: p.z, r: p.r, h: p.h,
@@ -5089,6 +5103,18 @@ const key2 = chunkKeyOf(cx, cz);
   private attachCaveRoof(cx:number,cz:number,group:THREE.Object3D):void {
     refreshPlantChunkLighting(cx,cz,this.plantLightSampler(cx,cz));
     const key=chunkKeyOf(cx,cz),cd=this.raster.getChunkData(cx,cz);
+    // 城门、拱窗与矿道支护跟随地形。异步切换精度或补挂植被时不应丢掉半座门楼。
+    const shell=group.children.find(c=>c.name==='region-architecture');
+    if(shell){group.remove(shell);this.disposeVisual(shell);}
+    if(cd?.building?.facades?.length||cd?.building?.shafts?.length){
+      const facade=assembleArchitecture(cd).finish('region-architecture');
+      if(facade){
+        facade.position.set(-CHUNK_SIZE/2,0,-CHUNK_SIZE/2);
+        facade.userData.decorKind='terrainStructure';
+        this.inflateDecorCull(facade);
+        group.add(facade);
+      }
+    }
     const old=this.caveMeshes.get(key);
     if(old){old.parent?.remove(old);this.disposeVisual(old);this.caveMeshes.delete(key);}
     const body=this.caveBodies.get(key);

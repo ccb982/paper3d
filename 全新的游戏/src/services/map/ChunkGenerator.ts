@@ -28,6 +28,9 @@ import { hash2, vnoise } from './TerrainNoise';
 import { planBuildingTile, type BuildingPlan } from './decor/InteriorPlan';
 import { landformForChunk, REGION_CHUNKS, RIVER_DATUM } from './WorldLandforms';
 import { routePlan } from './LandformRoutes';
+import { regionalSites, type RegionalSite } from './RegionalSites';
+import { isRegion } from './RegionStyle';
+import { finishHint } from './RegionalFinish';
 import { is325Chunk } from './TerrainPresets';
 import { landformTile, landformGroup } from './LandformMaterials';
 
@@ -120,6 +123,9 @@ export interface ChunkData {
   roofMaterial?:Uint8Array;
   /** 原始建筑占地与室内墙位，独立于可击穿的顶板。 */
   building?: BuildingPlan;
+  regionalSites?: RegionalSite[];
+  /** Visual neighbours (byte 0) and local vent coordinate (byte 1). */
+  finishHints?: Uint16Array;
   /** Authored internal staircase order; navigation consumes the same plan as rendered ramps. */
   stairOrder?:Uint8Array;
   /** 生成期地标宝箱候选（逐4m格）；非候选格不刷箱。 */
@@ -496,6 +502,10 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     const span = REGION_CHUNKS * BLOCKS_PER_SIDE;
     const rx=Math.floor(chunkX/REGION_CHUNKS), rz=Math.floor(chunkZ/REGION_CHUNKS);
     const plan=routePlan(seed,rx,rz,span,region);
+    const group=landformGroup(region.kind,region.hasRiver);
+    const fixtures=isRegion(group)?regionalSites(plan.cells,span,group,seed,rx,rz):undefined;
+    const finishHints=fixtures?new Uint16Array(BLOCKS_PER_SIDE**2):undefined;
+    let devices:RegionalSite[]|undefined;
     let building: BuildingPlan | undefined;
     let ramps: Uint8Array | undefined;
     const ids = new Uint8Array(BLOCKS_PER_SIDE ** 2);
@@ -507,6 +517,13 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
       const index=(z-rz*span)*span+x-rx*span;
       const cell = plan.cells[index];
       building = planBuildingTile(building,plan.cells,span,index,i,BLOCKS_PER_SIDE,x,z,seed);
+      if(finishHints&&fixtures&&isRegion(group))finishHints[i]=finishHint(plan.cells,span,index,group,seed,x,z,fixtures);
+      const fixture=fixtures?.get(index);
+      if(fixture){
+        (devices??=[]).push({...fixture,index:i});
+        building??={reserved:new Uint8Array(ids.length),tiles:[]};
+        building.reserved[i]=1;
+      }
       if (plan.links[index]) (ramps ??= new Uint8Array(ids.length))[i]=plan.links[index];
       ids[i] = landformTile(cell.surface, seed, x, z).id;
       heights[i] = cell.height;
@@ -520,7 +537,9 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
       if(cell.chest){sites??=new Uint8Array(ids.length);sites[i]=1;}
       if(cell.npcRoom)(roomSites??=new Uint8Array(ids.length))[i]=1;
     }
-    const data = toChunkData(ids, heights, chunkX, chunkZ, landformGroup(region.kind), region.kind,caps);
+    const data = toChunkData(ids, heights, chunkX, chunkZ, group, region.kind,caps);
+    if(finishHints)data.finishHints=finishHints;
+    if(devices)data.regionalSites=devices;
     data.landform = true;
     if (ramps) data.rampDirs=ramps;
     if(region.hasRiver)data.waterDatum=RIVER_DATUM;

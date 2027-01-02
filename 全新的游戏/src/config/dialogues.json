@@ -227,9 +227,18 @@
       "portrait": "/characters/protagonist/寒哥.ftx3.gz",
       "start": "n1",
       "nodes": {
-        "n1": { "text": "哟，路过就来看看。今天还顺利吗？", "next": "n2" },
-        "n2": { "text": "别只顾着往前跑，记得回舰船休整。", "next": "n3" },
-        "n3": { "text": "那就下次见了。", "end": true }
+        "n1": {
+          "text": "哟，路过就来看看。今天还顺利吗？",
+          "next": "n2"
+        },
+        "n2": {
+          "text": "别只顾着往前跑，记得回舰船休整。",
+          "next": "n3"
+        },
+        "n3": {
+          "text": "那就下次见了。",
+          "end": true
+        }
       }
     },
     "visitor_minshu": {
@@ -237,9 +246,18 @@
       "portrait": "/characters/protagonist/岷叔.ftx3.gz",
       "start": "n1",
       "nodes": {
-        "n1": { "text": "这么强？！", "next": "n2" },
-        "n2": { "text": "这么弱？？？", "next": "n3" },
-        "n3": { "text": "哈哈哈，开个玩笑。下次再来看你！", "end": true }
+        "n1": {
+          "text": "这么强？！",
+          "next": "n2"
+        },
+        "n2": {
+          "text": "这么弱？？？",
+          "next": "n3"
+        },
+        "n3": {
+          "text": "哈哈哈，开个玩笑。下次再来看你！",
+          "end": true
+        }
       }
     },
     "visitor_tutou": {
@@ -248,11 +266,20 @@
       "start": "invite",
       "nodes": {
         "invite": {
-          "text": "博士，要测测你的 DPS 吗？我来当靶子。先说好，我可不会站着不动！打倒了我也能翻个跟头再起来。第一次达标，我送你一张兔头面具！",
+          "text": "你落地有什么目的?谁部署你的?你的dps是多少?你取得鹰角网络许可了吗?他们容许你落地了吗?你的体系的大C是谁，在团队里想做什么?你在完爆谁?想输出什么?拐什么?控制什么?回答不上来?那么跟我走一趟，顺便把你的合约战绩带上取证!别说我们哈哈大笑你，都是有理有据的!",
           "choices": [
-            { "text": "开始 DPS 检测", "action": "rabbit_dps" },
-            { "text": "先聊点别的。", "next": "n1" },
-            { "text": "等会儿再测。", "action": "stay" }
+            {
+              "text": "开始 DPS 检测",
+              "action": "rabbit_dps"
+            },
+            {
+              "text": "先聊点别的。",
+              "next": "n1"
+            },
+            {
+              "text": "等会儿再测。",
+              "action": "stay"
+            }
           ]
         },
         "n1": {
@@ -719,6 +746,28 @@
       "nodes": {
         "n1": {
           "text": "东西装不下了。等你腾出地方，再来印吧。",
+          "end": true
+        }
+      }
+    },
+    "visitor_tutou_pass": {
+      "speaker": "兔头",
+      "portrait": "/characters/protagonist/兔头.ftx3.gz",
+      "start": "line",
+      "nodes": {
+        "line": {
+          "text": "super~big~cup!!!",
+          "end": true
+        }
+      }
+    },
+    "visitor_tutou_fail": {
+      "speaker": "兔头",
+      "portrait": "/characters/protagonist/兔头.ftx3.gz",
+      "start": "line",
+      "nodes": {
+        "line": {
+          "text": "臭中杯",
           "end": true
         }
       }

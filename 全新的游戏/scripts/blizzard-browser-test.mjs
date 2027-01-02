@@ -1,10 +1,11 @@
 // Run against a local production build with an isolated browser profile.
-// node scripts/blizzard-browser-test.mjs <outDir> [--touch]
+// node scripts/blizzard-browser-test.mjs <outDir> [--touch] [--gpu]
 import {preview} from 'vite';
 import puppeteer from 'puppeteer-core';
 import assert from 'node:assert/strict';
 import {existsSync,mkdirSync} from 'node:fs';
 
+const angle=process.argv.includes('--gpu')?['--enable-gpu','--force-high-performance-gpu']:['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
 const mobile=process.argv.includes('--touch');
 const outDir=process.argv[2]||'dist',port=mobile?5784:5783;
 const executablePath=process.env.BROWSER_PATH??[
@@ -16,7 +17,7 @@ let browser;
 try{
   mkdirSync('.dbg',{recursive:true});
   browser=await puppeteer.launch({executablePath,headless:true,protocolTimeout:240000,
-    args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding'],
+    args:[...angle,'--disable-background-timer-throttling','--disable-renderer-backgrounding'],
     defaultViewport:{width:960,height:560}});
   const p=await browser.newPage();
   const errors=[];
@@ -41,7 +42,8 @@ try{
   await p.evaluate(()=>{const m=window.__ppMode();if(m.landing)m.finishDock();m.chunks.endLandingPhase()});
   await p.waitForFunction(()=>window.__ppMode().phase==='explore'&&document.querySelector('.combat-clock-countdown')?.innerText.includes('距天黑'),{timeout:65000});
   const morning=await p.$eval('.combat-clock-countdown',el=>el.textContent);
-  assert.match(morning,/距天黑 (19:|20:00)/);
+  // The fixture above selects the 50-pull, 15-minute daylight schedule.
+  assert.match(morning,/^距天黑 (14:[0-5]\d|15:00)$/);
   await p.waitForFunction(()=>window.__ppMode().chunks.terrainVisuals.has((4096+4)*8192+4096-5),{timeout:90000});
   await p.evaluate(()=>{
     const canvas=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0];
@@ -75,7 +77,19 @@ try{
     };
     const dist=Math.hypot(p.x-s.x,p.z-s.z)||1;
     window.aim(p,((p.x-s.x)*6+(p.z-s.z)*4)/dist,3.5,((p.z-s.z)*6-(p.x-s.x)*4)/dist);
-    window.go=age=>advance(Math.max(0,age-d.age),m.vis);
+    // Run two world ticks per capture regardless of how long screenshots take.
+    // Otherwise the enemy army can reach the ship during a slow software render.
+    const worldFrame=m.update.bind(m);
+    m.update=()=>{};
+    window.worldFrame=()=>worldFrame(1/60);
+    // A scripted advance skips the WorldMode clock. Integrate precipitation too,
+    // in bounded steps so a single jump across the front cannot skip the storm.
+    window.go=age=>{
+      while(d.age<age&&!d.finished){
+        const dt=Math.min(1,age-d.age);
+        advance(dt,m.vis);m.raster.snow.advance(dt,e.snowWind);
+      }
+    };
     window.state=()=>({
       age:d.age,frozen:m.player.cold?.frozen,slow:m.player.cold?.speed,ice:!!m.raster.iceLevel,
       allies:m.drones.map(a=>a.cold?.frozen),canFire:window.canFire(),
@@ -88,7 +102,9 @@ try{
   }));
   const snap=async(name,step)=>{
     await p.evaluate(step);
-    await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    await p.evaluate(()=>new Promise(done=>{
+      window.worldFrame();requestAnimationFrame(()=>{window.worldFrame();requestAnimationFrame(()=>done());});
+    }));
     const state=await p.evaluate(()=>window.state());
     console.log(name,state);
     await p.screenshot({path:'.dbg/blizzard-'+name+(mobile?'-touch':'')+'.png'});
@@ -150,9 +166,12 @@ try{
       Object.assign(m.player.position,{x,z,y:bed});
       for(let i=0;i<25;i++)m.charClamp.update(m.player,.05);
       window.aim({x,y:level,z},7,6,5);
-      return m.player.position.y;
+      return {y:m.player.position.y,depth:m.raster.snow.depthAt(x,z,level)};
     },pond);
-    assert.equal(feet,pond.level);
+    // The frozen water plane stays fixed. A temporary layer of snow can support the player above it.
+    console.log('ice support',feet);
+    assert.ok(feet.depth>0&&feet.depth<=.46);
+    assert.ok(Math.abs(feet.y-(pond.level+feet.depth))<1e-5,JSON.stringify({feet,pond}));
     await snap('lake',()=>window.go(87));
   }
   const thaw=await snap('thaw',()=>window.go(133));

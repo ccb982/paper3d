@@ -84,7 +84,15 @@ export class GroundShadowController {
     // ---- 地面仿射基：宽向量 R × 长向量 S（脚跟锚定，向阳反方向延伸） ----
     const p = this.host.position();
     const sun = renderManager.querySun();
-    const gy = RasterMap.current?.surfaceHeightAt(p.x, p.z) ?? 0;
+    // Loose snow can be higher than the entire 4 cm shadow lift.
+    const map=RasterMap.current;
+    const ground=(x:number,z:number)=>{
+      if(!map)return 0;
+      if(!map.snow?.active)return map.surfaceHeightAt(x,z);
+      const y=map.surfaceHeightAtFor(x,z,p.y);
+      return y+map.snow.depthAt(x,z,y);
+    };
+    const gy=ground(p.x,p.z);
     const airH = Math.max(0, p.y - gy);
     // 太阳水平单位向量(脚跟→影子方向) 与 投影比 1/tan(仰角)
     const ux = -sun.dir.x, uz = -sun.dir.z;
@@ -116,7 +124,7 @@ export class GroundShadowController {
     }
 
     this.shadow.followAffine(ax, az, rx, rz, sx, sz, len,
-      (wx, wz) => RasterMap.current?.surfaceHeightAt(wx, wz) ?? 0);
+      ground);
     this.shadow.mesh.visible = true;
     // 浓度随白昼因子调制：正午浓、晨昏淡、夜晚自然消失
     this.shadow.setLodOpacity(lod, 0.2 + 0.8 * sun.daylight);

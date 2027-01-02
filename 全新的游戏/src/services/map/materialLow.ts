@@ -18,7 +18,9 @@
 //   A   = 255（预留）
 // ============================================================
 
-import { CHUNK_SIZE } from "./ChunkGenerator";
+import { CHUNK_SIZE,BLOCK_SIZE,BLOCKS_PER_SIDE } from "./ChunkGenerator";
+import { vnoise } from "./TerrainNoise";
+import type { RegionName } from "./RegionStyle";
 import { applyGroupTintHsl, SEMANTIC_THEME_MIX } from "./TileGroups";
 import {
   srgbHslToOklch,
@@ -94,6 +96,27 @@ export function shadeFieldPatchMid(wx: number, wz: number): { px: number; py: nu
 export function terrainMacroLight(f: { px: number; py: number }): number {
   return f.px * TERRAIN_QUIET.macroL + f.py * TERRAIN_QUIET.midL;
 }
+
+// Patch-scale variation in metres, unrelated to the 4 m combat grid. Two
+// overlapping, softly stepped washes keep big masses at gameplay distance.
+// Both coarse geometry and near bakes sample the same signed world coordinates.
+export function regionWash(x:number,z:number,seed:number,key:RegionName){
+  const snow=key==='kjerag';
+  const a=vnoise((x+.32*z)/27,(z-.32*x)/(snow?10:23),seed+65881);
+  const b=vnoise((x-.17*z)/10,(z+.17*x)/(snow?4.5:9),seed+65882);
+  const f=.76*a+.24*b;
+  return .52*smoothstep(.22,.47,f)+.48*smoothstep(.55,.78,f)-.5;
+}
+export function regionMacroLight(wash:number,key:RegionName){
+  return wash*(key==='columbia'||key==='aegir'?.066:key==='siesta'?.114:.094);
+}
+// Changes of tone are changes in material, never baked-in lights or shadows.
+// Warm dry highlights, cool hollows. Offsets are in OKLab a/b.
+const undertone:Record<RegionName,readonly [number,number]>={
+  rim:[.016,.032],columbia:[.002,.018],siesta:[.025,.031],kjerag:[.001,.042],
+  leithanien:[-.007,.031],iberia:[.021,.027],aegir:[.017,.019],victoria:[.008,.022],
+};
+function natural(id:number){return id>=10&&id<=20&&id!==16&&id!==18;}
 
 /** 伪 AO（顶面 shader 原 field.x 路径 → 烘进 lightmap B）：0~1 */
 export function pseudoAoFromPatch(wx: number, wz: number): number {
@@ -266,7 +289,7 @@ export function computeMaterialLowRGBA(q: BakeQuery, cx: number, cz: number): Ui
     const look = resolveTileLook(td); // ★ 两级解析：一级底色 + 二级细节
     const mat = look.mat;
     const tintHsl = mat
-      ? applyGroupTintHsl(look.baseHsl, q.palette, td.isDepression ? SEMANTIC_THEME_MIX : 1)
+      ? applyGroupTintHsl(look.baseHsl, q.palette, td.isDepression ? SEMANTIC_THEME_MIX : 1, td.id)
       : look.baseHsl;
     const j = td.visual.jitter ?? { h: 0, s: 0, l: 0 };
     const info: TileLowInfo = mat
@@ -281,6 +304,17 @@ export function computeMaterialLowRGBA(q: BakeQuery, cx: number, cz: number): Ui
     return info;
   };
 
+  const key=q.palette?.region, pitch=BLOCKS_PER_SIDE+2;
+  // One ring from the existing snapshot, not gameplay samples per pixel.
+  // Never bleed across a drop, roof, water, pit or a man-made floor edge.
+  const bed:{id:number;y:number;L:number;a:number;b:number}[]=[];
+  if(key&&key!=='columbia'){
+    for(let z=-1;z<=BLOCKS_PER_SIDE;z++)for(let x=-1;x<=BLOCKS_PER_SIDE;x++){
+      const wx=originX+(x+.5)*BLOCK_SIZE,wz=originZ+(z+.5)*BLOCK_SIZE;
+      const tile=q.tileDefAt(wx,wz),{L,C,H}=tileInfo(tile).baseLch;
+      bed.push({id:tile.id,y:q.surfaceHeightAt(wx,wz),L,a:C*Math.cos(H*2*Math.PI),b:C*Math.sin(H*2*Math.PI)});
+    }
+  }
   for (let py = 0; py < S; py++) {
     for (let px = 0; px < S; px++) {
       const wx = originX + (px + 0.5) * step;
@@ -308,7 +342,30 @@ export function computeMaterialLowRGBA(q: BakeQuery, cx: number, cz: number): Ui
       const C = Math.min(0.4, Math.max(0, info.baseLch.C + lo.dC * quiet + info.jitter.C * jt * TERRAIN_QUIET.jitter));
       const H = fract(info.baseLch.H + lo.dH * quiet + info.jitter.H * jt * TERRAIN_QUIET.jitter);
 
-      const [r, g, b] = oklab2linear(L, C * Math.cos(H * Math.PI * 2), C * Math.sin(H * Math.PI * 2));
+      let l=L,a=C*Math.cos(H*Math.PI*2),bLab=C*Math.sin(H*Math.PI*2);
+      if(key&&td.id>=10&&td.id!==18){
+        const wash=regionWash(wx,wz,q.worldSeed,key),dye=undertone[key];
+        l+=regionMacroLight(wash,key);
+        a+=wash*dye[0];bLab+=wash*dye[1];
+        if(bed.length&&natural(td.id)){
+          const u=(wx-originX)/BLOCK_SIZE,v=(wz-originZ)/BLOCK_SIZE;
+          const tx=Math.floor(u),tz=Math.floor(v),center=(tz+1)*pitch+tx+1;
+          const here=bed[center];
+          // Warp the transition, not the tile id or the playable boundary.
+          const dx=(u-tx-.5)*BLOCK_SIZE+.85*f.py+.48*wash;
+          const dz=(v-tz-.5)*BLOCK_SIZE+.67*f.px-.51*f.py;
+          const sx=dx>0?1:-1,sz=dz>0?pitch:-pitch;
+          const mx=.82*smoothstep(.67,3.23,Math.abs(dx)),mz=.82*smoothstep(.67,3.23,Math.abs(dz));
+          for(let i=0;i<3;i++){
+            const weight=i===0?mx*(1-mz):i===1?mz*(1-mx):mx*mz;
+            if(weight<.001)continue;
+            const other=bed[center+(i===0?sx:i===1?sz:sx+sz)];
+            if(other.id===here.id||!natural(other.id)||Math.abs(other.y-here.y)>.58)continue;
+            l+=(other.L-here.L)*weight;a+=(other.a-here.a)*weight;bLab+=(other.b-here.b)*weight;
+          }
+        }
+      }
+      const [r, g, b] = oklab2linear(l,a,bLab);
       const ref = 1 + lo.dRef * quiet;
       out[i] = linearToSrgb8(r * ref);
       out[i + 1] = linearToSrgb8(g * ref);

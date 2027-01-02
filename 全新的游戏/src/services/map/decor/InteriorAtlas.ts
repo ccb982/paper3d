@@ -6,7 +6,7 @@ export const swatches = ['plain','wood','stone','quilt','carpet','runner','stand
 export type Swatch = typeof swatches[number];
 const size = 256, ink = '#30212a', gold = '#e3b46b', cream = '#ffdf99', wine = '#78253a', blue = '#244456';
 type Pen = CanvasRenderingContext2D;
-let shared: { solid: THREE.MeshBasicMaterial; soft: THREE.MeshBasicMaterial } | undefined;
+let shared: { solid: THREE.MeshBasicMaterial; soft: THREE.MeshBasicMaterial; outdoor: THREE.MeshStandardMaterial } | undefined;
 
 function paint(c: Pen, kind: Swatch) {
   let state = 7021;
@@ -152,9 +152,22 @@ export function interiorMaterials() {
   const solid=new THREE.MeshBasicMaterial({map,vertexColors:true});
   const soft=new THREE.MeshBasicMaterial({map,vertexColors:true,transparent:true,depthWrite:false});
   solid.userData.decorShared=soft.userData.decorShared=map.userData.decorShared=true;
-  shared={solid,soft};return shared;
+  // One exterior draw for metal, stone, timber and lit glazing. Packing the
+  // finishes per face keeps animated parts batched and leaves rooms unchanged.
+  const outdoor=new THREE.MeshStandardMaterial({map,vertexColors:true});
+  outdoor.userData.decorShared=true;
+  outdoor.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute vec3 finishData; varying vec3 vFinish;\n'+shader.vertexShader
+      .replace('#include <color_vertex>','#include <color_vertex>\n vFinish=finishData;');
+    shader.fragmentShader='varying vec3 vFinish;\n'+shader.fragmentShader
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n roughnessFactor=vFinish.x;')
+      .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\n metalnessFactor=vFinish.y;')
+      .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance+=diffuseColor.rgb*vFinish.z*2.;');
+  };
+  outdoor.customProgramCacheKey=()=> 'regional-fixture-v1';
+  shared={solid,soft,outdoor};return shared;
 }
 
 export function disposeInteriorShared() {
-  shared?.solid.map?.dispose();shared?.solid.dispose();shared?.soft.dispose();shared=undefined;
+  shared?.solid.map?.dispose();shared?.solid.dispose();shared?.soft.dispose();shared?.outdoor.dispose();shared=undefined;
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { SURFACE_LAYERS, SURFACE_SIZE, materialFnIndex } from './TerrainSurfaceCatalog';
+import { REGIONAL_SURFACE_GLSL } from './RegionalSurface';
+import { SURFACE_LAYERS, SURFACE_SIZE, materialFnIndex, regionalLayerIndex } from './TerrainSurfaceCatalog';
 import { LOD_RANGES } from '../visibility';
 
 // RG8: only signed luminance and material-specific dye/wet/heat mask.
@@ -56,12 +57,14 @@ const range = (r: readonly number[]) => r.map(n => n.toFixed(2)).join(', ');
 
 export const TERRAIN_SURFACE_GLSL = /* glsl */ `
   uniform highp sampler2DArray uSurfaces;
+  uniform int uRegion;
   struct SurfaceSample {
     vec3 lch;
     vec2 slope;
     float wet;
     float heat;
     float wear;
+    vec3 glow;
   };
   vec2 readSurface(vec2 p, float layer, vec2 dx, vec2 dy) {
     return (textureGrad(uSurfaces, vec3(p,layer),dx,dy).rg*255.0-128.0)/127.0;
@@ -92,8 +95,9 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
   vec2 jointCoverage(vec2 edge, vec2 pixel, float halfWidth) {
     return clamp((halfWidth-edge)/pixel+.5,0.,1.)-clamp((-halfWidth-edge)/pixel+.5,0.,1.);
   }
-  SurfaceSample terrainSurface(vec2 w, int id, float distCam) {
-    SurfaceSample s = SurfaceSample(vec3(0.), vec2(0.), 0., 0., 0.);
+  ${REGIONAL_SURFACE_GLSL}
+  SurfaceSample terrainSurface(vec2 w, int id, float distCam, bool wall, vec3 context) {
+    SurfaceSample s = SurfaceSample(vec3(0.), vec2(0.), 0., 0., 0.,vec3(0.));
     // 在材质分支、取模和缩放之前求屏幕导数，地块交界不会选到错误的 mip。
     vec2 dx=dFdx(w), dy=dFdy(w);
     float foot=max(length(dx),length(dy));
@@ -102,6 +106,8 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     int fn=matFn(id);
     if(fn<0 || structure<=0.) return s;
     vec4 style=matStyle(id);
+    int coat=uRegion==0?0:int(matEmissive(id).a+.5);
+    int layer=coat==0?fn:coat;
     bool water=fn==${materialFnIndex('water')};
     vec2 p=w;
     if(water) p+=vec2(.28,.17)*uTime;
@@ -111,31 +117,43 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     bool brick=fn==${materialFnIndex('brick')};
     bool stone=brick || fn==${materialFnIndex('cement')};
     bool wood=fn==${materialFnIndex('wood')};
+    // The bare rock in a stone field has no construction joints.
+    if(wall&&coat!=0&&id!=24&&id!=21)stone=false;
     vec2 edge=vec2(1.), toward=vec2(0.);
     vec2 pixel=max(abs(dx)+abs(dy),vec2(.0001));
+    // Only the actual joints stop at individual blocks. Moisture and veins
+    // have world coordinates so that a tide mark crosses several slabs.
+    bool stoneWash=stone&&(coat==${regionalLayerIndex('quay')}||coat==${regionalLayerIndex('slate')}||
+      coat==${regionalLayerIndex('limestone')}||coat==${regionalLayerIndex('nacre')});
     if(stone){
       // 先按砌法定位整板，再从图层内抽选一块并镜像。板缝不会被扰动或穿过负坐标错位。
       vec2 size=id==24?vec2(1.0,.5):vec2(4.,brick?2.:4.);
+      if(coat==${regionalLayerIndex('quay')})size=vec2(2.,1.);
+      if(coat==${regionalLayerIndex('slate')})size=vec2(2.,1.);
+      if(coat==${regionalLayerIndex('porcelain')})size=vec2(4.,4.);
       vec2 cell=w/size;
       if(brick) cell.x+=.5*mod(floor(cell.y),2.);
       vec2 local=(fract(cell)-.5)*size;
       edge=.5*size-abs(local);
       toward=sign(local);
-      float h=h21(floor(cell)+13.);
-      vec2 face=floor(fract(h*vec2(1.,13.))*(8./size));
-      vec2 flip=2.*step(.5,fract(h*vec2(7.,41.)))-1.;
-      p=(face+.5)*size+flip*local;
-      if(brick)p.x-=size.x*.5*mod(face.y,2.);
-      J=mat2(flip.x,0.,0.,flip.y);
-      dx*=flip;dy*=flip;
+      if(!stoneWash){
+        float h=h21(floor(cell)+13.);
+        vec2 face=floor(fract(h*vec2(1.,13.))*(8./size));
+        vec2 flip=2.*step(.5,fract(h*vec2(7.,41.)))-1.;
+        p=(face+.5)*size+flip*local;
+        if(brick)p.x-=size.x*.5*mod(face.y,2.);
+        J=mat2(flip.x,0.,0.,flip.y);
+        dx*=flip;dy*=flip;
+      }
     }else if(wood){
       float width=1./(16.*style.x);
       float local=(fract(w.y/width)-.5)*width;
       edge.y=width*.5-abs(local);
       toward.y=sign(local);
-    }else if(fn!=${materialFnIndex('pit')}){
+    }
+    if((!wood&&!stone||stoneWash)&&fn!=${materialFnIndex('pit')}){
       bool organic=fn==${materialFnIndex('grass')} || fn==${materialFnIndex('mud')} || fn==${materialFnIndex('moss')};
-      float amp=organic?.52:.18;
+      float amp=coat!=0?.66:organic?.52:.18;
       const mat2 bend=mat2(.16,.37,.42,-.19);
       vec2 phase=bend*w, rate=amp*cos(phase);
       p+=amp*sin(phase);
@@ -143,7 +161,7 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
       dx=J*dx;
       dy=J*dy;
     }
-    vec2 a=readSurface(p*style.x,float(fn),dx*style.x,dy*style.x);
+    vec2 a=readSurface(p*style.x,float(layer),dx*style.x,dy*style.x);
     float relief=(1.-smoothstep(${range(SURFACE_LOD.relief)},distCam))*(1.-smoothstep(.064,.27,foot));
     vec2 jointSlope=vec2(0.);
     if(stone || wood){
@@ -153,17 +171,17 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
       float loss=stone?max(0.,-a.g-.27)*.126*relief:0.;
       vec2 cut=jointCoverage(edge,pixel,halfWidth+loss);
       vec2 lip=jointCoverage(edge,pixel,halfWidth+loss+(wood?.008:.017))-cut;
-      float depth=wood?.48:.79;
+      float depth=wood?.48:coat==0||id==24?.79:coat==${regionalLayerIndex('porcelain')}?.34:.53;
       float gap=core.x+core.y-core.x*core.y;
       float chip=cut.x+cut.y-cut.x*cut.y-gap;
       a.r+=((lip.x+lip.y)*.205-depth*gap-.32*chip)*relief;
       // 灰缝形状有解析的横截面，直接用墙/地面的世界投影坐标求斜率。
       jointSlope=toward*lip*(wood?.62:1.16);
     }
-    if(fn==${materialFnIndex('mud')}){
+    if(coat==0&&fn==${materialFnIndex('mud')}){
       s.wet=smoothstep(.12,.78,a.g)*structure;
     }
-    if(fn==${materialFnIndex('ice')}) s.wet=(1.-smoothstep(.1,.72,a.g))*structure;
+    if(coat==0&&fn==${materialFnIndex('ice')}) s.wet=(1.-smoothstep(.1,.72,a.g))*structure;
     if(fn==${materialFnIndex('pit')}) s.heat=smoothstep(.23,.82,a.g)*structure;
     // 板面被踩磨后会出现宽而弱的反光。G 负值标出积灰的缝和端纹，保留哑光。
     if(stone || wood) s.wear=clamp(.52+a.g*1.35+.35*a.r,0.,1.)*relief;
@@ -172,7 +190,8 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     // as the joints (wood fibres / rock strata / windblown sand).
     if(relief>.001){
       vec2 frequency=vec2(style.y);
-      if(wood) frequency.x*=.18;
+      if(coat==${regionalLayerIndex('windpack')})frequency.x*=.25;
+      else if(wood) frequency.x*=.18;
       else if(fn==${materialFnIndex('rock')}) frequency.x*=.45;
       else if(fn==${materialFnIndex('sand')}) frequency.x*=.28;
       float strength=style.w*.58*relief*(1.-.92*s.wet);
@@ -183,7 +202,14 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     // 中远景保留图案，降低材质内部的对比度，避免和角色、道路、警示标记争抢视线。
     float strength=mix(.68,1.,relief);
     s.lch=vec3(a.r*style.z*strength, a.g*matDye(id)*.58)*structure;
+    finishRegion(s,w,id,coat,a,foot,structure,wall,context);
     return s;
+  }
+  SurfaceSample terrainSurface(vec2 w,int id,float distCam,bool wall){
+    return terrainSurface(w,id,distCam,wall,vec3(0.));
+  }
+  SurfaceSample terrainSurface(vec2 w, int id, float distCam){
+    return terrainSurface(w,id,distCam,false);
   }
   // 正交投影的梯度投回几何切面。斜坡保留几何法线，不随视角旋转纹理。
   vec3 surfaceNormal(vec3 n,vec2 slope,bool top) {

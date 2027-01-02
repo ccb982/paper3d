@@ -50,6 +50,8 @@ export const DEFAULT_COLLISION_VOLUME = {
 };
 
 export abstract class CharacterBase extends EntityBase {
+  /** Temporary local organ tempo, reset on leaving the active strip. */
+  terrainTempo=1;
   /** ★ 稳定 uid（子类覆盖；上坡点认领制用） */
   protected climbUid(): number {
     return 0;
@@ -158,6 +160,9 @@ export abstract class CharacterBase extends EntityBase {
       ?.setFluidClipToBase?.(true, true);
   }
 
+  /** Optional traction response. The regular movement solver still owns walls and ledges. */
+  protected traction?:(dt:number,input:InputActions|undefined,speed:number)=>{x:number;y:number;speed:number}|undefined;
+
   protected override onUpdate(
     dt: number,
     input?: InputActions,
@@ -175,8 +180,10 @@ export abstract class CharacterBase extends EntityBase {
     }
     // ★ 位置推进（kinematic：直接移动实体位置 → syncPhysics 驱动刚体；
     //   y 由角色二态（落地/空中）在下方统一结算）
-    const dir = this.controller.moveDir;
-    const speed = this.controller.moveSpeed * (this.cold?.speed ?? 1);
+    const baseSpeed = this.controller.moveSpeed * (this.cold?.speed ?? 1) * this.terrainTempo;
+    const motion=this.traction?.(dt,input,baseSpeed);
+    const dir = motion??this.controller.moveDir;
+    const speed = motion?.speed??baseSpeed;
     const prevX = this.entity.position.x;
     const prevZ = this.entity.position.z;
     const prevY=this.entity.position.y;

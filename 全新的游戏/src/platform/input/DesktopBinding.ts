@@ -246,6 +246,7 @@ export class DesktopBinding extends InputBinding {
     // ★ held 按住状态（长按语义：如按住跳跃 = 落地连跳；按住左键/J = 持续发射）
     this.state.held = {
       attack: this.leftDown,
+      walk: !!this.keyState.get('ShiftLeft') || !!this.keyState.get('ShiftRight'),
       jump: !!this.keyState.get('Space'),
       interact: !!this.keyState.get('KeyF'),
     };
