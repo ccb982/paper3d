@@ -124,9 +124,12 @@ const FRAGMENT_SHADER = /* glsl */ `
       // ★ 魂体模式（uFluidClip=1，祖宗等）：流体 alpha 裁到基础色轮廓——
       //   背景不参与混合、不写深度（不挡水/子弹）；默认关（受击染料要能溢出体外）
       float fa = fluid.a;
+      vec4 baseForMix;
       if (uFluidClip > 0.5) {
-        vec4 baseForClip = texture2D(uBaseTexture, texUV);
-        fa = min(fa, baseForClip.a);
+        baseForMix = texture2D(uBaseTexture, texUV);
+        // The same alpha cutout as the ordinary sprite. Never display dye beyond it.
+        if (uFluidClip > 1.5 && baseForMix.a < 0.5) discard;
+        fa = uFluidClip > 1.5 ? baseForMix.a : min(fa, baseForMix.a);
       }
       // ★ 全透明背景 discard（不写深度 → 水可透过贴片透明背景显示）：
       //   残差流动痕迹是渐变 alpha（>0.02），不受影响——仅在 alpha≈0 的
@@ -136,7 +139,7 @@ const FRAGMENT_SHADER = /* glsl */ `
       //   而是与**基础色**做插值 —— mix=1 时与原实现逐像素相同；mix<1 时才多采两次。
       //   用的是与基础色同源的合成结果，所以淡入淡出的终点就是角色本来的颜色，无跳变。
       if (uFluidMix < 0.999) {
-        vec4 baseForMix = texture2D(uBaseTexture, texUV);
+        if (uFluidClip <= 0.5) baseForMix = texture2D(uBaseTexture, texUV);
         vec4 resForMix = texture2D(uResidual, texUV);
         vec3 baseRgb = ftxCompositeRgb(baseForMix, resForMix.rgb, 0.5, 0.5);
         gl_FragColor = vec4(
@@ -429,8 +432,8 @@ export class FTXQuad extends FxRendererBase {
   }
 
   /** ★ 魂体模式：流体 alpha 裁到基础色轮廓（祖宗等；默认关——受击染料需可溢出体外） */
-  setFluidClipToBase(v: boolean): void {
-    this.material.uniforms.uFluidClip.value = v ? 1 : 0;
+  setFluidClipToBase(v: boolean, preserveBase = false): void {
+    this.material.uniforms.uFluidClip.value = v ? (preserveBase ? 2 : 1) : 0;
   }
 
   /** ★ 深度写入开关（祖宗：透明背景不挡水/子弹；默认 true 保留水面遮挡语义） */

@@ -6,7 +6,7 @@ import {RasterMap} from './src/services/map/RasterMap';
 import {resolveDockSpawn} from './src/services/ship/DockResolver';
 import {resolveHaimaoSpawn} from './src/boss/haimao/spawn';
 import {PLAYER_RANGE_M} from '@haimao/contract';
-import {scanWallClear} from '@haimao/wallClearance';
+import {scanWallClear,HAIMAO_BODY_HEIGHT_M} from '@haimao/wallClearance';
 
 const p={x:100,z:-200};
 const flat={ensureData(){},tileDefAt(){return {genRole:'ground'}},canApproach(){return true},surfaceHeightAt(){return 7}};
@@ -24,7 +24,7 @@ for(const seed of [1,325,745,746,777,654321]) {
     const p={x,z};
     const len=Math.hypot(dir.x,dir.z);
     const normal=resolveDockSpawn(map,x+18*dir.x/len,z+18*dir.z/len);
-    const clear=s=>scanWallClear(s.x,s.z,5.75,.5,.6,(x,z)=>map.surfaceHeightAtFor(x,z,s.y));
+    const clear=s=>scanWallClear(s.x,s.z,5.75,.5,HAIMAO_BODY_HEIGHT_M,(x,z)=>map.surfaceHeightAtFor(x,z,s.y),s.y);
     const actual=resolveHaimaoSpawn(map,p,dir);
     assert.ok(clear(actual),'normal spawn next to sidewall');
     if(clear(normal))assert.deepEqual(actual,normal);

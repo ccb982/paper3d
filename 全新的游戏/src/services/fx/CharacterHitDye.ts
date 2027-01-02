@@ -87,6 +87,7 @@ export class CharacterHitDye {
   private age = 0;
   /** 当前混入系数（0 = 纯基础色，1 = 纯染料结果） */
   private mix = 0;
+  private fadeFrom = 0;
   /** 已累积的未解算时间（跨帧；新建流体/释放后不重置，只会让首步稍早发生） */
   private accum = 0;
   /** ★★ 持续注入：注入点（bbox 归一化 uv）—— 每个解算步都重注入到这里。
@@ -148,7 +149,8 @@ export class CharacterHitDye {
 
     this.timer = this.duration;
     this.age = 0;
-    this.mix = 0;   // 从透明起步（渐入）
+    this.fadeFrom = hasEffect ? this.mix : 0;
+    this.mix = this.fadeFrom;   // 从透明起步（渐入）
     // ★ 注入点缓存（持续注入每个解算步都要复用）
     this.at.x = at.x;
     this.at.y = at.y;
@@ -195,6 +197,8 @@ export class CharacterHitDye {
     };
     const pair = src?.getFramePair?.(a.state.frameIndex);
     this.alphaMask = (pair?.base as THREE.Texture | undefined) ?? null;
+    // Borrow the already loaded current animation frame; no mask texture or pass.
+    this.effect?.solver.setDyeCompositeBase(this.alphaMask);
   }
 
   /** ★★ 往解算队列塞一次染料注入（**每个解算步调一次** = 持续注入）。
@@ -231,13 +235,14 @@ export class CharacterHitDye {
       // ★ 渐入渐出：min(已过/fadeIn, 剩余/fadeOut, 1)；计时结束时 mix 恰好为 0
       const fi = this.fadeIn > 1e-4 ? this.age / this.fadeIn : 1;
       const fo = this.fadeOut > 1e-4 ? (this.duration - this.age) / this.fadeOut : 1;
-      this.mix = Math.max(0, Math.min(1, fi, fo));
+      const rawMix = Math.max(0, Math.min(1, fi, fo));
+      this.mix = Math.max(0, Math.min(1, this.fadeFrom + (1 - this.fadeFrom) * fi, fo));
 
       if (this.accum >= this.step) {
         // ★ 换帧后轮廓会变 → 每步刷新掩码
         this.refreshAlphaMask();
         // ★ 渐出阶段停止注入：否则每步重注入会把颜色钉在满强度，视觉上根本不淡出
-        if (this.mix > 0.02) this.queueInjection();
+        if (rawMix > 0.02) this.queueInjection();
         this.effect.step(Math.min(this.accum, 1 / 10));
         this.accum = 0;
       }

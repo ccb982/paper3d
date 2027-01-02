@@ -495,7 +495,7 @@ export class Asset implements CharacterFxAssetSource {
 
     const effect = new FluidEffect(renderer, physics, ftxFrame, palette, entities);
     // ★★ 受击染料血红：同 vector 路径，复用 composite pass 混色（零额外 draw call）
-    effect.solver.dyeTintStrength = 0.85;
+    effect.solver.dyeTintStrength = 0.94;
     return effect;
   }
 

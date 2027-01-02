@@ -153,8 +153,8 @@ export abstract class CharacterBase extends EntityBase {
     //   注入层已用 base.a 做 alphaMask 挡了"初始不进透明区"，
     //   这里再挡"平流把染料推出体外"的残余 —— 双保险，且外部看不到任何溢出。
     //   渲染器不是 FTXQuad（无该方法）时静默跳过。
-    (this.renderer as { setFluidClipToBase?: (v: boolean) => void } | null)
-      ?.setFluidClipToBase?.(true);
+    (this.renderer as { setFluidClipToBase?: (v: boolean, preserveBase?: boolean) => void } | null)
+      ?.setFluidClipToBase?.(true, true);
   }
 
   protected override onUpdate(

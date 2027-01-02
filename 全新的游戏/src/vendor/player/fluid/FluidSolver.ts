@@ -213,6 +213,12 @@ export class FluidSolver {
 
   // 基础色纹理（FloatType RGBA HSLA，0~1）——合成用
   private baseHslTex: THREE.DataTexture | null = null;
+  private dyeCompositeBase: THREE.Texture | null = null;
+
+  /** Non-owning reference to the loaded animation frame, never allocate or dispose it. */
+  setDyeCompositeBase(texture: THREE.Texture | null): void {
+    this.dyeCompositeBase = texture;
+  }
   // 原始残差数据（永不消耗，供 reset 恢复）
   private _pendingResidual: Uint8Array | null = null;
   private _residualWidth = 0;
@@ -1296,7 +1302,7 @@ export class FluidSolver {
 
     const u = this.compositeMat.uniforms;
     if (hasBase) {
-      u.uBaseTexture.value = this.baseHslTex;
+      u.uBaseTexture.value = this.dyeCompositeBase ?? this.baseHslTex;
       u.uResidual.value = this.colorGrid.read;
       const sc = this.config.scalarConfig;
       const ch = this.config.channels;
@@ -1524,12 +1530,13 @@ export class FluidSolver {
           //       · 色相在正红 ± 小范围抖动（残差越丰富，红越有层次）；
           //       · 明度跟随原贴片明暗 ⇒ 阴影是暗红、高光是亮红，不是一块红卡纸。
           if (uDyeTint > 0.0) {
-            float dye = (1.0 - smoothstep(0.55, 0.85, residual.a)) * uDyeTint;
-            float hBlood = fract(uDyeHue + (finalH - 0.5) * 0.12 + (residual.r - 0.5) * 0.03);
-            float sBlood = clamp(0.70 + (finalS - 0.5) * 0.5 + (residual.g - 0.5) * 0.5, 0.40, 1.0);
-            float lBlood = clamp(0.10 + finalL * 0.58 + (residual.b - 0.5) * 0.20, 0.03, 0.55);
+            float dye = (1.0 - smoothstep(0.40, 0.93, residual.a)) * uDyeTint;
+            float hBlood = fract(uDyeHue + (finalH - 0.5) * 0.035 + (residual.r - 0.5) * 0.014);
+            float sBlood = clamp(0.79 + (finalS - 0.5) * 0.30 + (residual.g - 0.5) * 0.22, 0.55, 1.0);
+            float lBlood = clamp(0.055 + finalL * 0.45 + (residual.b - 0.5) * 0.15, 0.025, 0.49);
             vec3 blood = ftxHsl2rgb(hBlood, sBlood, lBlood);
             rgb = mix(rgb, blood, dye);
+            finalA = baseHSLA.a;
           }
           gl_FragColor = vec4(rgb, finalA);
 
@@ -1543,7 +1550,8 @@ export class FluidSolver {
           //   在这里把 alpha 乘上圆形暗角 ⇒ 柔化**烘进纹理**，显示层/烘焙/回读都一致。
           //   内/外半径都是可变的：死亡特效每次都随机，避免"同一个圆"反复出现。
           if (uVignetteInner < 0.99) {
-            float r = length(vUv - 0.5);   // 中心 0 → 边中点 0.5 → 角落 0.707
+            vec2 edge = abs(vUv - 0.5);
+            float r = max(edge.x, edge.y);
             gl_FragColor.a *= 1.0 - smoothstep(uVignetteInner, uVignetteOuter, r);
           }
           // ★ 云密度侵蚀（可选）：把云图 alpha 重映射成 0..1，再按强度侵蚀 alpha。

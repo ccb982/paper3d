@@ -19,6 +19,12 @@ export function jumpArc(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint, kin
     const u = i / n;
     const p = jumpPoint(a, b, 0, u);
     const r = 4 * u * (1 - u);
+    // 游戏侧实际占地半径会比中心射线更早碰到墙。依同一物理包络抬高飞行曲线，
+    // 而不是先按中心规划、再因大范围净空校验把安全跳跃拒掉。
+    if(terrain.bodyFloor){
+      const h=terrain.bodyFloor(p.x,p.z,p.y)-terrain.stepHeight;
+      arc=Math.max(arc,(h-p.y)/r+.05);
+    }
     for (const side of [0, 1, -1]) {
       const h = groundAt(terrain, p.x + side * dx, p.z + side * dz);
       arc = Math.max(arc, (h - p.y) / r + 0.24);

@@ -10,6 +10,7 @@ export interface RouteTerrain {
   volumeClear?(x:number,z:number,bottom:number,top:number):boolean;
   wallClear?(x:number,z:number,y:number):boolean;
   bodyVolumeClear?(x:number,z:number,bottom:number,top:number):boolean;
+  bodyFloor?(x:number,z:number,y:number):number;
   heightAtFor?(x:number,z:number,y:number):number;
   heightAt(x: number, z: number): number;
   kindAt(x: number, z: number): TerrainKind;

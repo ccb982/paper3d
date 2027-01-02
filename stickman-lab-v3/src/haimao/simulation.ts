@@ -68,7 +68,9 @@ export function createHaimao(initial: Request) {
   let sendRig = true;
   const pilot = new HaimaoPilot();
   const director = new ChaseDirector(terrain, {
-    worldScale: unit, stepHeight: terrain.stepHeight, hopMax: 5 * unit,
+    worldScale: unit, stepHeight: terrain.stepHeight, hopMax: 18 * unit,
+     // 5m 高墙停步带 + 身体占地 + 上层落点需要比旧5m小跳更长的安全行程。
+     hopApproach: 14 * unit, hopWhileSwinging: 8 * unit,
     // 人物放大三倍后，投射物保留原来的地图速度和爆炸范围。
     projectileScale: 3 * unit, aimLockTime: .24,
     farJumpDist: 50 * unit, farDashDist: 20 * unit, jumpMax: 36 * unit, jumpStandOff: 24 * unit,
@@ -316,7 +318,7 @@ export function createHaimao(initial: Request) {
 
   function reassemble(cause:'stuck'|'fall'|'impact') {
     const p=center(), at=terrain.nearestSafe(p.x,p.z,support.standingY)
-      ??(lastSafe&&terrain.wallClear(lastSafe.x,lastSafe.z,lastSafe.y)?lastSafe:null)
+      ??(lastSafe&&terrain.groundedClear(lastSafe.x,lastSafe.z,lastSafe.y)?lastSafe:null)
       ??terrain.nearestSafe(p.x,p.z,support.standingY,12), initialYaw = yaw();
     if(!at)throw Error('No safe Haimao recovery clear of sidewalls');
     lastSafe=at;
@@ -368,9 +370,9 @@ export function createHaimao(initial: Request) {
   }
   function constrainDown() {
     const p=center();
-    if(terrain.wallClear(p.x,p.z,support.standingY))return;
+    if(terrain.groundedClear(p.x,p.z,support.standingY))return;
     const at=terrain.nearestSafe(p.x,p.z,support.standingY)
-      ??(lastSafe&&terrain.wallClear(lastSafe.x,lastSafe.z,lastSafe.y)?lastSafe:null)
+      ??(lastSafe&&terrain.groundedClear(lastSafe.x,lastSafe.z,lastSafe.y)?lastSafe:null)
       ??terrain.nearestSafe(p.x,p.z,support.standingY,12);
     if(!at)throw Error('No safe Haimao ragdoll position clear of sidewalls');
     const dx=at.x-p.x,dz=at.z-p.z;
@@ -421,7 +423,7 @@ export function createHaimao(initial: Request) {
       const p=center();
       // Actual gait/impact drift is authoritative. Replan from a safe standing point rather
       // than relying solely on the predicted footstep or falling through the terrain proxy.
-      if(!terrain.wallClear(p.x,p.z,support.standingY)){
+      if(!terrain.groundedClear(p.x,p.z,support.standingY)){
         reassemble('stuck');return;
       }
       lastSafe={x:p.x,z:p.z,y:support.standingY};

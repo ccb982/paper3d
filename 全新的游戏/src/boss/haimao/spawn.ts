@@ -1,4 +1,4 @@
-import { HAIMAO_WALL_CLEARANCE_M, scanWallClear } from '@haimao/wallClearance';
+import { HAIMAO_WALL_CLEARANCE_M, HAIMAO_BODY_HEIGHT_M, scanWallClear } from '@haimao/wallClearance';
 import { PLAYER_RANGE_M, type Point } from '@haimao/contract';
 import { CHUNK_SIZE } from '../../services/map/ChunkGenerator';
 import type { RasterMap } from '../../services/map/RasterMap';
@@ -23,8 +23,8 @@ export function resolveHaimaoSpawn(raster:RasterMap,p:XZ & Partial<Pick<Point,'y
     // Ensure adjacent chunks exist before reading the exact terrain source.
     for(let cz=Math.floor((pz-6)/CHUNK_SIZE);cz<=Math.floor((pz+6)/CHUNK_SIZE);cz++)
       for(let cx=Math.floor((px-6)/CHUNK_SIZE);cx<=Math.floor((px+6)/CHUNK_SIZE);cx++)raster.ensureData(cx,cz);
-    return scanWallClear(px,pz,HAIMAO_WALL_CLEARANCE_M+.75,.5,.6,(a,b)=>
-      typeof raster.surfaceHeightAtFor==='function'?raster.surfaceHeightAtFor(a,b,y):raster.surfaceHeightAt(a,b));
+    return scanWallClear(px,pz,HAIMAO_WALL_CLEARANCE_M+.75,.5,HAIMAO_BODY_HEIGHT_M,(a,b)=>
+      typeof raster.surfaceHeightAtFor==='function'?raster.surfaceHeightAtFor(a,b,y):raster.surfaceHeightAt(a,b),y);
   };
   const normal=()=>layered(resolveDockSpawn(raster,x,z));
 

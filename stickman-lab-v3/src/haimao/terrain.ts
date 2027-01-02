@@ -1,5 +1,5 @@
 import { TerrainMap, type TerrainPoint } from '../core/terrain/terrainMap';
-import { HAIMAO_WALL_CLEARANCE, scanWallClear } from './wallClearance';
+import { HAIMAO_WALL_CLEARANCE, HAIMAO_BODY_HEIGHT, HAIMAO_BODY_RADIUS, HAIMAO_WALK_STEP, scanWallClear } from './wallClearance';
 import { METRES_PER_GAME_UNIT as unit, type HeightPatch } from './contract';
 
 function index(p:HeightPatch,x:number,z:number,clamp:boolean) {
@@ -9,7 +9,7 @@ function index(p:HeightPatch,x:number,z:number,clamp:boolean) {
   return j*p.size+i;
 }
 
-/** 海猫真实尺寸约16m，给支撑面连续高度容差；超过原0.6m台阶门槛仍须跳跃。 */
+/** 真实骨架按 9 倍地图比例行走；高侧壁与普通可跨台阶分别判断。 */
 export class TerrainWindow extends TerrainMap {
   override readonly cell=4*unit;
   readonly supportTolerance=1.2*unit;
@@ -18,7 +18,7 @@ export class TerrainWindow extends TerrainMap {
   private reference=0;
   private wallCache=new Map<string,boolean>();
   private envelopeCache=new Map<string,{ground:number; roofs:{roof:number;ceiling:number}[]}>();
-  constructor(){super({stepHeight:.6*unit,queryStep:.5*unit});}
+  constructor(){super({stepHeight:HAIMAO_WALK_STEP,queryStep:.5*unit});}
   patch(near?:HeightPatch,far?:HeightPatch){
     if(!this.near&&!this.far)this.reference=near?.referenceY??far?.referenceY??0;
     if(near||far){this.wallCache.clear();this.envelopeCache.clear();}
@@ -44,7 +44,7 @@ export class TerrainWindow extends TerrainMap {
     return bottom>=ground-1e-6&&(!Number.isFinite(roof)||bottom>=roof-1e-6||top<=ceiling+1e-6);
   }
   /** Near and far windows use different sample spacing. Cache conservative cell-centre queries;
-   * physics and path planning share the same 5m exclusion, refreshed on terrain patches. */
+   * physics and path planning share the same 5m exclusion, refreshed on terrain patches. Only a wall at least body height above the current support is excluded. */
   private clearanceCell(x:number,z:number) {
     const n=this.near&&index(this.near,x,z,false);
     const p=n!==undefined?this.near:this.far;
@@ -58,16 +58,24 @@ export class TerrainWindow extends TerrainMap {
     if(!c)return true;
     const key=c.key+'/'+y+'/'+extra;
     const old=this.wallCache.get(key);if(old!==undefined)return old;
-    const clear=scanWallClear(c.x,c.z,HAIMAO_WALL_CLEARANCE+extra+c.spacing*Math.SQRT1_2,c.spacing,this.stepHeight,
-      (px,pz)=>this.heightAtFor(px,pz,y));
+    const clear=scanWallClear(c.x,c.z,HAIMAO_WALL_CLEARANCE+extra+c.spacing*Math.SQRT1_2,c.spacing,HAIMAO_BODY_HEIGHT,
+      (px,pz)=>this.heightAtFor(px,pz,y),y);
     this.wallCache.set(key,clear);
     return clear;
   }
-  /** Cache a geometric envelope per sampled cell, independent of changing airborne altitude. */
+  /** 地面合法性另外检查中心实际支撑层，防止惯性把身体挤入中等高墙。 */
+  groundedClear(x:number,z:number,y:number){
+    if(!this.wallClear(x,z,y))return false;
+    const floor=this.heightAtFor(x,z,y);
+    if(!Number.isFinite(floor)||floor>y+this.stepHeight+1e-6)return false;
+    const bottom=Math.max(floor,y);
+    return this.volumeClear(x,z,bottom,bottom+HAIMAO_BODY_HEIGHT);
+  }
+  /** 物理包络只用真实身体占地半径，而非高墙的5m导航留量。 */
   private envelope(x:number,z:number){
     const c=this.clearanceCell(x,z);if(!c)return;
     const old=this.envelopeCache.get(c.key);if(old)return old;
-    const r=HAIMAO_WALL_CLEARANCE+c.spacing*Math.SQRT2,n=Math.ceil(r/c.spacing);
+    const r=HAIMAO_BODY_RADIUS+c.spacing*Math.SQRT2,n=Math.ceil(r/c.spacing);
     let ground=-Infinity;
     const roofs=new Map<string,{roof:number;ceiling:number}>();
     for(let j=-n;j<=n;j++)for(let i=-n;i<=n;i++){
@@ -99,7 +107,7 @@ export class TerrainWindow extends TerrainMap {
       if((this.near||this.far)&&!(this.near&&index(this.near,px,pz,false)!==undefined)&&
         !(this.far&&index(this.far,px,pz,false)!==undefined))return null;
       const h=this.heightAtFor(px,pz,y);
-      return this.wallClear(px,pz,h)&&this.volumeClear(px,pz,h,h+1.8)?{x:px,z:pz,y:h}:null;
+      return this.wallClear(px,pz,h)&&this.volumeClear(px,pz,h,h+HAIMAO_BODY_HEIGHT)?{x:px,z:pz,y:h}:null;
     };
     let fallback=check(x,z);
     if(fallback&&Math.abs(fallback.y-y)<=this.stepHeight)return fallback;
@@ -118,7 +126,7 @@ export class TerrainWindow extends TerrainMap {
     const margin=this.wallClear(a.x,a.z,this.heightAt(a.x,a.z),unit)?unit:0;
     for(let i=1;i<=n;i++){
       const t=i/n,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,h=this.heightAt(x,z);
-      if(!this.wallClear(x,z,h,margin)||!this.volumeClear(x,z,h,h+1.8))
+      if(!this.wallClear(x,z,h,margin)||!this.volumeClear(x,z,h,h+HAIMAO_BODY_HEIGHT))
         return {...base,blocked:true,needJump:true,at:{x,z,h},blockedDir:'up' as const};
     }
     return base;

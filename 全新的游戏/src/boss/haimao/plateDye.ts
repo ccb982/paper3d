@@ -21,7 +21,7 @@ export class PlateDye {
   material(twoSided:boolean) {
     const m=createFtxMaterial();
     if(twoSided)m.side=THREE.DoubleSide;
-    m.uniforms.uFluidClip.value=1;
+    m.uniforms.uFluidClip.value=2;
     updateFtxMaterial(m,this.source,this.state.frameIndex);
     this.materials.push(m);
     return m;

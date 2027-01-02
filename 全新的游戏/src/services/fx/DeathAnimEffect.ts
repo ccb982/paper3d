@@ -69,11 +69,8 @@ const DEATH_VIS_MAX_VELOCITY_MAX = 200;
 const DEATH_EXPLODE_STRENGTH = -30000; // 负 = 向外推（符号推导见上）
 const DEATH_EXPLODE_RADIUS = 0.4; // 归一化半径
 const DEATH_EXPLODE_DURATION = 0.25; // 秒（包络指数衰减，默认 decay 0.9/步）
-/** ★ 径向柔化的**起点**内半径（1.0 = 完全不裁）。
- *  取 0.62 而不是 1.0：一上来就只裁四角（角色贴片四角本来就空），
- *  既立刻消除"矩形边界"，又不会切掉头/脚（它们在 r≈0.5）。
- *  ★ 从 1.0 起推是错的 —— 那等于"先完整、再快速缩成一个圆"，观感像闪一下。 */
-const VIGNETTE_START = 0.62;
+/** Feather the rectangular texture perimeter rather than shrinking smoke into a circle. */
+const VIGNETTE_START = 0.475;
 
 /** ★★ 每兵种稳定的"炸开方向 / 收圈形状"档案（2026-12-07 用户："随机性大点，但别过大"）。
  *  方向：每个兵种一个基准角，每次播放 ±30° 抖动 ⇒ **兵种之间方向不同**、同一兵种大致一致。
@@ -82,9 +79,9 @@ const VIGNETTE_START = 0.62;
 interface DeathTypeProfile {
   /** 基准炸开方向（rad） */
   dir: number;
-  /** 外圈半径基准（0.58~0.66，纯 alpha 裁切） */
+  /** 外圈半径基准（0.495~0.50，纯 alpha 裁切） */
   vignetteOuter: number;
-  /** 内圈目标基准（0.38~0.46，纯 alpha 裁切） */
+  /** 内圈目标基准（0.37~0.44，纯 alpha 裁切） */
   vignetteTarget: number;
 }
 const _typeProfile = new WeakMap<object, DeathTypeProfile>();
@@ -93,8 +90,8 @@ function typeProfile(asset: object): DeathTypeProfile {
   if (!p) {
     p = {
       dir: Math.random() * Math.PI * 2,
-      vignetteOuter: 0.58 + Math.random() * 0.08,
-      vignetteTarget: 0.38 + Math.random() * 0.08,
+      vignetteOuter: 0.495 + Math.random() * 0.005,
+      vignetteTarget: 0.39 + Math.random() * 0.035,
     };
     _typeProfile.set(asset, p);
   }
@@ -137,7 +134,7 @@ export class DeathAnimEffect {
   /** 已播放时长（秒；**公开**：死亡特效池「抢最接近播完的实例」用） */
   elapsed = 0;
   private fadeStart: number;
-  /** ★ 本次死亡的柔化目标内半径（0.38~0.46；只做边界软化，消失靠 opacity） */
+  /** ★ 本次死亡的柔化目标内半径（0.37~0.44；只做边界软化，消失靠 opacity） */
   private vignetteTarget = 0.42;
   private maxLifetime: number;
   private fadeDuration: number;
@@ -246,7 +243,10 @@ export class DeathAnimEffect {
           } else {
             c = texture2D(uColorTex, uv);
           }
-          c.a *= uOpacity;
+          // Shape the existing density into a black core and charcoal fringes.
+          float density = clamp(c.a, 0.0, 1.0);
+          c.rgb = mix(vec3(0.16, 0.17, 0.185), vec3(0.012, 0.015, 0.020), density);
+          c.a = density * (0.84 + 0.16 * density) * uOpacity;
           gl_FragColor = c;
         }
       `,
@@ -319,13 +319,13 @@ export class DeathAnimEffect {
 
     // ★★ 渐出参数随机（2026-11-13）：黑雾的爆炸方向/强度每次随机，
     //   如果收圈曲线固定不变，多死几个就能看出"同一个模板"。
-    //   ★ 2026-11-14 收敛：目标内径只 0.38~0.46（只软化边界），起点固定 0.62；
-    //     外圈 0.58~0.66（决定"淡出到哪"，这是唯一真正改变形状的量）。
+    //   ★ 2026-11-14 收敛：目标内径只 0.37~0.44（只软化边界），起点固定 0.475；
+    //     外圈 0.495~0.50（决定"淡出到哪"，这是唯一真正改变形状的量）。
     // ★ 收圈参数：兵种基准 ± 0.02（纯 composite alpha，不进求解器）⇒ 形状有兵种差异，但不会缩没
-    this.vignetteTarget = Math.max(0.34, Math.min(0.50, profile.vignetteTarget + (Math.random() - 0.5) * 0.04));
+    this.vignetteTarget = Math.max(0.37, Math.min(0.44, profile.vignetteTarget + (Math.random() - 0.5) * 0.04));
     if (this.fluid) {
       this.fluid.solver.vignetteInner = VIGNETTE_START;
-      this.fluid.solver.vignetteOuter = Math.max(0.55, Math.min(0.72, profile.vignetteOuter + (Math.random() - 0.5) * 0.04));
+      this.fluid.solver.vignetteOuter = Math.max(0.495, Math.min(0.50, profile.vignetteOuter + (Math.random() - 0.5) * 0.04));
     }
 
     // ★★ 散度爆炸（2026-09-18 用户定调"加比较大的散度注入"）
@@ -509,7 +509,7 @@ export class DeathAnimEffect {
     // ★★ 径向柔化推进（**写进流体 composite 的预计算**，不是显示 shader）：
     //   ★ 2026-11-14 重调：原来 1.0 → 0.35，等于"从不裁到裁掉一半半径"，
     //     且和 opacity 在同一个 1.65s 里跑完 ⇒ 双重收缩 ⇒ "快速缩成一个圆再闪没"。
-    //   现在：**起点就有柔化（0.62，只裁四角）**，按 `maxLifetime` 慢慢推到 0.38~0.46，
+    //   现在：**起点就有柔化（0.475，只裁四角）**，按 `maxLifetime` 慢慢推到 0.37~0.44，
     //     实际寿命内只走到 ~0.49 ⇒ 只做"边界软化"，消失交给 opacity。
     if (this.fluid) {
       const k = Math.min(1, this.elapsed / this.maxLifetime);

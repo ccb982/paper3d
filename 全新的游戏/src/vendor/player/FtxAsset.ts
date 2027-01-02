@@ -310,7 +310,7 @@ export class FtxAsset implements CharacterFxAssetSource {
     const effect = new FluidEffect(renderer, physics, frame, this.palette, []);
     // ★★ 受击染料血红：复用既有 composite pass 按残差 alpha 掩码混向血红色
     //   —— 不加 draw call / 纹理 / pass，只多一次片元 mix。
-    effect.solver.dyeTintStrength = 0.85;
+    effect.solver.dyeTintStrength = 0.94;
     return effect;
   }
 
