@@ -119,6 +119,23 @@ const FRAGMENT_SHADER = /* glsl */ `
     if (texUV.x < 0.0 || texUV.x > 1.0 || texUV.y < 0.0 || texUV.y > 1.0) {
       discard;
     }
+    if (uUseFluid > 1.5) {
+      vec4 base = texture2D(uBaseTexture, texUV);
+      if (base.a < 0.5) discard;
+      vec3 res = texture2D(uResidual, texUV).rgb;
+      vec4 stain = texture2D(uFluidTex, texUV);
+      float h = fract(base.r + res.r - 0.5);
+      float s = clamp(base.g + res.g - 0.5, 0.0, 1.0);
+      float l = clamp(base.b + res.b - 0.5, 0.0, 1.0);
+      float blood = uUseFluid > 2.5 ? clamp(stain.r, 0.0, 1.0) : 1.0 - smoothstep(0.40, 0.93, stain.a);
+      float weight = blood * 0.94 * uFluidMix;
+      float bh = fract((h - 0.5) * 0.035 + (res.r - 0.5) * 0.014);
+      float bs = clamp(0.79 + (s - 0.5) * 0.30 + (res.g - 0.5) * 0.22, 0.55, 1.0);
+      float bl = clamp(0.055 + l * 0.45 + (res.b - 0.5) * 0.15, 0.025, 0.49);
+      vec3 rgb = mix(ftxHsl2rgb(h,s,l), ftxHsl2rgb(bh,bs,bl), weight);
+      gl_FragColor = vec4(rgb * uDialogueLight, base.a * uFadeAlpha);
+      return;
+    }
     if (uUseFluid > 0.5) {
       vec4 fluid = texture2D(uFluidTex, texUV);
       // ★ 魂体模式（uFluidClip=1，祖宗等）：流体 alpha 裁到基础色轮廓——
@@ -221,7 +238,8 @@ export function updateFtxMaterial(material:THREE.ShaderMaterial,source:FrameAsse
   u.uTime.value = performance.now() / 1000;
   if (fluidTexture) {
     u.uFluidTex.value = fluidTexture;
-    u.uUseFluid.value = 1;
+    const dyeField = fluidTexture.userData.characterDyeResidual;
+    u.uUseFluid.value = dyeField === 'density' ? 3 : dyeField === true ? 2 : 1;
     // ★ 渐入渐出（0 = 纯基础色 → 1 = 纯染料结果）
     u.uFluidMix.value = fluidMix;
   } else {

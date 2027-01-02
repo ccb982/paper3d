@@ -135,7 +135,7 @@ export class FluidEffect {
   /** ★ 估算显存占用（B/px 口径：6 张双缓冲网格 30 + composite 4 + residual 4
    *  + base：量化 4 / 未量化 16）。与 `[DeathFx]` 日志一致，改网格结构时同步。 */
   get estimatedBytes(): number {
-    const perPx = 30 + 4 + 4 + (this.quantizedBase ? 4 : 16);
+    const perPx = this.solver.config.vramCategory === 'dye' ? 26 : 30 + 4 + 4 + (this.quantizedBase ? 4 : 16);
     return this.fluidPixels * perPx;
   }
 
@@ -146,6 +146,13 @@ export class FluidEffect {
   private loadFrameInto(frame: FrameTextureData): void {
     const { w: rw, h: rh } = this.resolution;
 
+    if (this.solver.config.vramCategory === 'dye') {
+      // Only mutable stain concentration is owned here. Base and normal FTX residual remain shared.
+      const field = new Uint8Array(rw * rh * 4).fill(128);
+      for (let i = 3; i < field.length; i += 4) field[i] = 255;
+      this.solver.loadResidual(field, rw, rh);
+      return;
+    }
     const residual = buildResidualData(frame, rw, rh);
     if (residual) {
       this.solver.loadResidual(residual.data, residual.width, residual.height);

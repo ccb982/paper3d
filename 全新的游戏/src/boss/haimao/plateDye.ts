@@ -9,6 +9,8 @@ export class PlateDye {
   readonly state:{frameIndex:number};
   readonly dye=new CharacterHitDye();
   private materials:THREE.ShaderMaterial[]=[];
+  private lastTexture:THREE.Texture|null=null;
+  private lastMix=0;
   readonly pixels: {data:ArrayLike<number>;width:number;height:number};
 
   constructor(public readonly source:FtxAsset,readonly name:string) {
@@ -22,7 +24,7 @@ export class PlateDye {
     const m=createFtxMaterial();
     if(twoSided)m.side=THREE.DoubleSide;
     m.uniforms.uFluidClip.value=2;
-    updateFtxMaterial(m,this.source,this.state.frameIndex);
+    updateFtxMaterial(m,this.source,this.state.frameIndex,this.dye.getCompositeTexture(),this.dye.getFluidMix());
     this.materials.push(m);
     return m;
   }
@@ -46,11 +48,11 @@ export class PlateDye {
     this.dye.spawn(this,0,{x:(px+.5)/w,y:(py+.5)/h});
   }
   update(dt:number) {
-    const prev=this.dye.getFluidMix();
     this.dye.update(dt);
     const mix=this.dye.getFluidMix();
-    if(!mix&&!prev)return;
     const fluid=this.dye.getCompositeTexture();
+    if(fluid===this.lastTexture&&mix===this.lastMix)return;
+    this.lastTexture=fluid;this.lastMix=mix;
     for(const m of this.materials)updateFtxMaterial(m,this.source,this.state.frameIndex,fluid,mix);
   }
   dispose(){this.dye.dispose();}

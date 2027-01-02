@@ -301,6 +301,11 @@ export abstract class CharacterBase extends EntityBase {
   }
 
   /** ★ 受击染料流体纹理（有染料时贴片采样 composite；Timer 结束后恢复 null） */
+  override applyViewDistance(distance: number): void {
+    super.applyViewDistance(distance);
+    this.hitDyeFx.setViewLod(this.viewLod);
+  }
+
   protected override getFluidTexture(): THREE.Texture | null {
     return this.hitDyeFx.getCompositeTexture();
   }
@@ -606,6 +611,7 @@ export abstract class CharacterBase extends EntityBase {
 
   /** ★ 死亡：先触发死亡动画（冻结死亡帧 → 流体消散），再走默认销毁 */
   override onDeath(source: EntityBase | null): void {
+    this.hitDyeFx.dispose();
     const p = this.entity.position;
     this.deathFx.spawn(this.anim, p.x, p.y, p.z, this.deathAnimWorldSize());
     super.onDeath(source);

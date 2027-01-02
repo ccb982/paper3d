@@ -12,6 +12,8 @@ import type * as THREE from 'three';
 import type { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
 import type { FrameAssetSource } from './AssetSource';
 import { CharacterFxManager } from './CharacterFxManager';
+import { vramAdd, vramRemove } from '../debug/VramMeter';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 
 /** 既支持动画播放器，也支持固定在某个骨架部位的单帧。 */
 interface DyeFrame {
@@ -27,6 +29,9 @@ interface DyeFrame {
 const MAX_CONCURRENT = 3;
 /** 当前持有配额的实例（先到先得；已持有者受击只续期、不重复占位） */
 const _activeDyes = new Set<CharacterHitDye>();
+const _cachedDyes = new Map<CharacterHitDye, number>();
+const CACHE_BUDGET = (MOBILE_RUNTIME ? 8 : 24) * 1024 * 1024;
+let cachedBytes = 0;
 
 /** ★★ 视觉限幅：每发受击随机化的速度上限（px/s）。
  *  持续注入（每解算步 +70）会把流速直接顶到 `maxVelocity` ⇒
@@ -81,6 +86,7 @@ export class CharacterHitDye {
 
   /** 独立流体实例（首次受击创建；超时释放） */
   private effect: FluidEffect | null = null;
+  private cached: THREE.WebGLRenderTarget | null = null;
   /** 存活计时（超时释放 → 恢复原纹理） */
   private timer = 0;
   /** 本次染料已存活时间（渐入渐出用；timer = duration − age） */
@@ -114,7 +120,8 @@ export class CharacterHitDye {
    *  @param viewLod 当前 LOD（仅 0 档启用；远程省算、不干扰远焦）
    *  @param at 命中点（贴片 bbox 局部归一化 0~1） */
   spawn(anim: DyeFrame | null, viewLod: number, at: { x: number; y: number }): void {
-    if (!this.enabled || viewLod !== 0) return;
+    if (viewLod !== 0) { this.setViewLod(viewLod); return; }
+    if (!this.enabled) return;
     const renderer = CharacterFxManager.renderer;
     const source = anim?.source as unknown as {
       createHitDyeEffect?: (
@@ -128,6 +135,7 @@ export class CharacterHitDye {
 
     const frameIndex = anim?.state.frameIndex ?? 0;
     // ★ 已在播（timer>0）→ 只续期，不重新抢配额、不重建流体
+    const hadCache = this.cached !== null;
     const hasEffect = this.effect !== null && this.timer > 0;
     if (!hasEffect) {
       // ★★ 并发闸门：全局最多 MAX_CONCURRENT 个染料在跑。
@@ -144,12 +152,16 @@ export class CharacterHitDye {
         _activeDyes.delete(this);
         return;
       }
+      if (this.cached) {
+        this.effect.solver.restoreDyeResidual(this.cached.texture);
+        this.releaseCache();
+      }
     }
     if (!this.effect) return;
 
     this.timer = this.duration;
     this.age = 0;
-    this.fadeFrom = hasEffect ? this.mix : 0;
+    this.fadeFrom = hasEffect || hadCache ? this.mix : 0;
     this.mix = this.fadeFrom;   // 从透明起步（渐入）
     // ★ 注入点缓存（持续注入每个解算步都要复用）
     this.at.x = at.x;
@@ -197,8 +209,7 @@ export class CharacterHitDye {
     };
     const pair = src?.getFramePair?.(a.state.frameIndex);
     this.alphaMask = (pair?.base as THREE.Texture | undefined) ?? null;
-    // Borrow the already loaded current animation frame; no mask texture or pass.
-    this.effect?.solver.setDyeCompositeBase(this.alphaMask);
+    // Reuse the current animation frame as the injection mask; no allocation.
   }
 
   /** ★★ 往解算队列塞一次染料注入（**每个解算步调一次** = 持续注入）。
@@ -236,42 +247,78 @@ export class CharacterHitDye {
       const fi = this.fadeIn > 1e-4 ? this.age / this.fadeIn : 1;
       const fo = this.fadeOut > 1e-4 ? (this.duration - this.age) / this.fadeOut : 1;
       const rawMix = Math.max(0, Math.min(1, fi, fo));
-      this.mix = Math.max(0, Math.min(1, this.fadeFrom + (1 - this.fadeFrom) * fi, fo));
+      this.mix = Math.max(0, Math.min(1, this.fadeFrom + (1 - this.fadeFrom) * fi));
 
       if (this.accum >= this.step) {
         // ★ 换帧后轮廓会变 → 每步刷新掩码
         this.refreshAlphaMask();
         // ★ 渐出阶段停止注入：否则每步重注入会把颜色钉在满强度，视觉上根本不淡出
         if (rawMix > 0.02) this.queueInjection();
-        this.effect.step(Math.min(this.accum, 1 / 10));
+        // Display reads the dye field directly; no redundant full-color composite pass.
+        this.effect.solver.step(Math.min(this.accum, 1 / 10));
         this.accum = 0;
       }
-      if (this.timer <= 0) {
-        // ★ 计时结束：释放流体 → 恢复原纹理（下次受击重建）
-        this.active = false;
-        this.mix = 0;
-        this.effect.dispose();
-        this.effect = null;
-        _activeDyes.delete(this);
-      }
-    } else if (this.effect && this.timer <= 0) {
-      this.active = false;
-      this.mix = 0;
-      this.effect.dispose();
-      this.effect = null;
-      _activeDyes.delete(this);
+      if (this.timer <= 0) this.freeze();
+    } else if (this.effect) {
+      this.freeze();
     }
+  }
+
+  /** Keep only the already computed RGBA8 blood field, freeing all solver resources. */
+  private freeze(): void {
+    if (!this.effect) return;
+    const scalar = this.effect.solver.config.advectionMode === 'scalar';
+    const grid = scalar ? this.effect.solver.densityGrid : this.effect.solver.colorGrid;
+    const target = grid.detachReadTarget();
+    target.texture.userData.characterDyeResidual = scalar ? 'density' : true;
+    this.effect.dispose();
+    this.effect = null;
+    this.active = false;
+    this.timer = 0;
+    this.mix = 1;
+    _activeDyes.delete(this);
+    this.releaseCache();
+    const bytes = target.width * target.height * (scalar ? 1 : 4);
+    while (cachedBytes + bytes > CACHE_BUDGET && _cachedDyes.size > 0) {
+      const oldest = _cachedDyes.keys().next().value as CharacterHitDye;
+      oldest.releaseCache();
+    }
+    if (bytes > CACHE_BUDGET) { target.dispose(); this.mix = 0; return; }
+    this.cached = target;
+    _cachedDyes.set(this, bytes);
+    cachedBytes += bytes;
+    vramAdd('dye-cache', this, bytes);
+  }
+
+  private releaseCache(): void {
+    if (!this.cached) return;
+    this.cached.dispose();
+    this.cached = null;
+    cachedBytes -= _cachedDyes.get(this) ?? 0;
+    _cachedDyes.delete(this);
+    vramRemove('dye-cache', this);
+    if (!this.effect) this.mix = 0;
+  }
+
+  /** No stain allocation or simulation beyond LOD0, including while culled. */
+  setViewLod(lod: number): void {
+    if (lod !== 0 && (this.effect || this.cached)) this.dispose();
   }
 
   /** ★ 渐入渐出系数（0~1）：渲染器用 `mix(基础色, 染料结果, mix)`。
    *  无染料时为 0（渲染器走普通贴片路径）。 */
   getFluidMix(): number {
-    return this.effect ? this.mix : 0;
+    return this.effect || this.cached ? this.mix : 0;
   }
 
   /** 合成纹理（FTXQuad 采样；无染料 = null → 普通贴片） */
   getCompositeTexture(): THREE.Texture | null {
-    return this.effect ? this.effect.getCompositeTexture() : null;
+    if (!this.effect) return this.cached?.texture ?? null;
+    const scalar = this.effect.solver.config.advectionMode === 'scalar';
+    const texture = scalar ? this.effect.solver.densityGrid.read : this.effect.solver.colorGrid.read;
+    const kind = scalar ? 'density' : true;
+    if (texture.userData.characterDyeResidual !== kind) texture.userData.characterDyeResidual = kind;
+    return texture;
   }
 
   /** ★ 销毁：释放受击染料流体（恢复原纹理资源）+ 归还并发配额 */
@@ -280,6 +327,8 @@ export class CharacterHitDye {
     this.mix = 0;
     this.effect?.dispose();
     this.effect = null;
+    this.releaseCache();
+    this.timer = 0;
     this.animRef = null;
     this.alphaMask = null;
     _activeDyes.delete(this);

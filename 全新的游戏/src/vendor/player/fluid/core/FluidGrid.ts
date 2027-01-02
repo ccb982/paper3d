@@ -44,6 +44,7 @@ export class FluidGrid {
   private texA: THREE.WebGLRenderTarget;
   private texB: THREE.WebGLRenderTarget;
   private current: 'A' | 'B' = 'A';
+  private detached: THREE.WebGLRenderTarget | null = null;
 
   public readonly resolution: { w: number; h: number };
   public readonly channelCount: number;
@@ -127,8 +128,15 @@ export class FluidGrid {
     this.texB.setSize(w, h);
   }
 
+  /** Transfer the current target to a cache. The grid must be disposed immediately. */
+  detachReadTarget(): THREE.WebGLRenderTarget {
+    if (this.detached) throw new Error('FluidGrid read target already detached');
+    this.detached = this.readTarget;
+    return this.detached;
+  }
+
   dispose(): void {
-    this.texA.dispose();
-    this.texB.dispose();
+    if (this.texA !== this.detached) this.texA.dispose();
+    if (this.texB !== this.detached) this.texB.dispose();
   }
 }

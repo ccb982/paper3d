@@ -441,6 +441,7 @@ export class Asset implements CharacterFxAssetSource {
     }
 
     const physics: PhysicsConfig = {
+      vramCategory: 'dye',
       // coreSwitches
       enableAdvection: true,
       // ★★ 2026-09-18 关掉压力投影：本路径**不注入速度**（`Asset` 不声明 hitDyeSpreadSpeed

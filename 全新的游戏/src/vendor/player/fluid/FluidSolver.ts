@@ -290,7 +290,7 @@ export class FluidSolver {
     const px = w * h;
     // color(4B×2) + velocity(2ch×2B×2) + pressure(1ch×2B×2)
     // + density(1B×2) + divergence(1ch×2B×2) + composite(4B)
-    let b = px * (8 + 8 + 4 + 2 + 4 + 4);
+    let b = px * (8 + 8 + 4 + 2 + 4 + (this.compositeTarget ? 4 : 0));
     if (this._phiGrid) b += px * 4;
     if (this.baseHslTex) {
       b += px * (this.baseHslTex.type === THREE.FloatType ? 16 : 4);
@@ -388,7 +388,7 @@ export class FluidSolver {
     }
 
     this.compositeTarget?.dispose();
-    this.compositeTarget = new THREE.WebGLRenderTarget(w, h, {
+    this.compositeTarget = this.config.vramCategory === 'dye' ? null : new THREE.WebGLRenderTarget(w, h, {
       format: THREE.RGBAFormat,
       type: THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
@@ -414,6 +414,18 @@ export class FluidSolver {
     this._residualWidth = width;
     this._residualHeight = height;
     this.uploadResidualToColorGrid();
+  }
+
+  /** Re-seed the existing color field from a prior GPU cache (also handles differing frame sizes). */
+  restoreDyeResidual(texture: THREE.Texture): void {
+    const mat = this.gpu.getMaterial('fluid_copy_residual', { uTex: { value: texture } }, `
+      uniform sampler2D uTex;
+      varying vec2 vUv;
+      void main(){ gl_FragColor = texture2D(uTex, vUv); }
+    `);
+    const grid = this.config.advectionMode === 'scalar' ? this.densityGrid : this.colorGrid;
+    this.gpu.render(this.renderer, grid.write, mat);
+    grid.swap();
   }
 
   private uploadResidualToColorGrid(): void {

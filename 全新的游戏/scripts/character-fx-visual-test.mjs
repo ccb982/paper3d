@@ -56,13 +56,43 @@ try{
    }
   }
   const priorMix=dye.getFluidMix();dye.spawn({source:asset,state:{frameIndex:0}},0,{x:.42,y:.46});const repeatedMix=dye.getFluidMix();
-  return {budgets,metrics,leakedPixels,missingPixels,priorMix,repeatedMix};
+  // Let the effect settle and transfer the already allocated color RT to the character cache.
+  for(let i=0;i<67;i++)dye.update(1/30);
+  if(dye.effect || !dye.cached)throw Error('solver was not released after settle');
+  const cached=dye.cached,cacheTexture=dye.getCompositeTexture(),cacheBytes=cached.width*cached.height*4;
+  const count=renderer.info.render.calls;
+  for(let i=0;i<90;i++)dye.update(1/30);
+  const idleCalls=renderer.info.render.calls-count;
+  if(cacheTexture!==dye.getCompositeTexture()||dye.getFluidMix()!==1)throw Error('near blood disappeared');
+  const sample=new Uint8Array(cacheBytes);renderer.readRenderTargetPixels(cached,0,0,cached.width,cached.height,sample);
+  if(!sample.some((v,i)=>i%4===3&&v<210))throw Error('frozen cache contains no blood');
+  // A different animation frame still uses its own cutout, not the frame at the time of injury.
+  const animated=await FtxAsset.load('/characters/protagonist/维维美.ftx3.gz',{baseFormat:'u8'});
+  const alternate=animated.getFramePair(1)?1:0;
+  if(!alternate)throw Error('expected a real multi-frame protagonist FTX');
+  const animatedQuad=new FTXQuad(scene,animated);animatedQuad.setScaleKeepAspect(1.62);animatedQuad.setPosition(-3,0,0);animatedQuad.setBillboard(camera);animatedQuad.setFluidClipToBase(true,true);
+  q.mesh.visible=false;
+  const getCanvas=()=>{renderer.render(scene,camera);const c=document.createElement('canvas');c.width=720;c.height=190;const x=c.getContext('2d');x.drawImage(renderer.domElement,0,0);return x.getImageData(0,0,720,190).data;};
+  animatedQuad.render({frameIndex:alternate},cacheTexture,1);const dyed=getCanvas();
+  animatedQuad.render({frameIndex:alternate},null,0);const plain=getCanvas();let switchedLeak=0,switchedMissing=0;
+  for(let y=0;y<190;y++)for(let x=0;x<240;x++){const i=(y*720+x)*4;const a=plain[i]===plain[0]&&plain[i+1]===plain[1]&&plain[i+2]===plain[2],b=dyed[i]===dyed[0]&&dyed[i+1]===dyed[1]&&dyed[i+2]===dyed[2];if(a&&!b)switchedLeak++;if(!a&&b)switchedMissing++;}
+  // New hits re-seed the previous stain using a single GPU copy, with no CPU readback in production.
+  dye.spawn({source:asset,state:{frameIndex:0}},0,{x:.25,y:.30});
+  if(!dye.effect||dye.cached||dye.getFluidMix()!==1)throw Error('cache was not resumed');
+  const restored=dye.effect.solver.colorGrid.readTarget,copy=new Uint8Array(cacheBytes);renderer.readRenderTargetPixels(restored,0,0,restored.width,restored.height,copy);
+  let restoreDiff=0;for(let i=0;i<sample.length;i++)if(sample[i]!==copy[i])restoreDiff++;
+  dye.setViewLod(1);const lodClearedActive=!dye.effect&&!dye.cached&&!dye.getCompositeTexture();
+  dye.spawn({source:asset,state:{frameIndex:0}},0,{x:.55,y:.48});for(let i=0;i<67;i++)dye.update(1/30);
+  let disposed=false;dye.cached.addEventListener('dispose',()=>{disposed=true});dye.setViewLod(1);
+  const lodClearedCache=disposed&&!dye.cached&&!dye.getCompositeTexture();
+  dye.setViewLod(0);const didNotRegrow=!dye.getCompositeTexture();
+  return {budgets,metrics,leakedPixels,missingPixels,priorMix,repeatedMix,cacheBytes,idleCalls,alternate,switchedLeak,switchedMissing,restoreDiff,lodClearedActive,lodClearedCache,didNotRegrow};
  });
  mkdirSync('.tmp',{recursive:true});writeFileSync('.tmp/character-fx-'+label+'.json',JSON.stringify(detail,null,2));await page.screenshot({path:'.tmp/character-fx-'+label+'.png',fullPage:true});
- console.log(label,JSON.stringify(detail));assert.deepEqual(errors,[]);assert.equal(detail.budgets.bakedCalls,0);assert.equal(detail.leakedPixels,0,"dye escaped original alpha silhouette");assert.equal(detail.missingPixels,0,"dye punched holes in original silhouette");assert.equal(detail.repeatedMix,detail.priorMix,"repeat hit flickered");assert.ok(detail.metrics.some(m=>m.red>0)&&detail.metrics.some(m=>m.darkBaked>0));
+ console.log(label,JSON.stringify(detail));assert.deepEqual(errors,[]);assert.equal(detail.budgets.bakedCalls,0);assert.equal(detail.leakedPixels,0,"dye escaped original alpha silhouette");assert.equal(detail.missingPixels,0,"dye punched holes in original silhouette");assert.equal(detail.repeatedMix,detail.priorMix,"repeat hit flickered");assert.equal(detail.idleCalls,0);assert.equal(detail.switchedLeak,0);assert.equal(detail.switchedMissing,0);assert.equal(detail.restoreDiff,0);assert.ok(detail.lodClearedActive&&detail.lodClearedCache&&detail.didNotRegrow);assert.ok(detail.cacheBytes<detail.budgets.hitBytes/5);assert.ok(detail.metrics.some(m=>m.red>0)&&detail.metrics.some(m=>m.darkBaked>0));
  if(label==='after'&&existsSync('.tmp/character-fx-before.json')){
    const before=JSON.parse(readFileSync('.tmp/character-fx-before.json','utf8')).budgets;
-   for(const key of Object.keys(before))assert.equal(detail.budgets[key],before[key],key+' budget changed');
-   console.log('PASS identical fluid passes, texture dimensions, frame counts and memory');
+   for(const key of Object.keys(before))if(key==='hitCalls'||key==='hitBytes')assert.ok(detail.budgets[key]<before[key],key+' should drop');else assert.equal(detail.budgets[key],before[key],key+' budget changed');
+   console.log('PASS fewer dye passes, unchanged death budget, frozen cache and LOD lifecycle');
  }
 }finally{await browser?.close();await server.close();}
