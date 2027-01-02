@@ -71,7 +71,7 @@ export interface Frame {
     { kind:'jump' } | { kind:'dash' | 'swordWave' | 'bombThrow'; radius:number }
   ) | null;
   projectiles: (Point & {
-    id:number; kind:'swordWave' | 'bomb'; vx:number; vy:number; vz:number;
+    id:number; kind:'swordWave' | 'bomb'; vx:number; vy:number; vz:number; spin:number;
     to:Point; radius:number; progress:number; target:Target;
   })[];
   signals: CombatSignal[];

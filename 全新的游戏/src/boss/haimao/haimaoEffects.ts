@@ -2,6 +2,7 @@ import { Quaternion, Vector3, type Camera } from 'three';
 import { METRES_PER_GAME_UNIT as unit, type CombatSignal, type Frame, type Point, type Target } from '@haimao/contract';
 import type { FxRuntime, FxBeamHandle, FxStudioHandle, FxStudioSpec } from '../../fx';
 import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
+import type { WeaponAnchors } from './haimaoWeapons';
 import type { HaimaoEntity } from './haimaoEntity';
 import type { SceneAdapter } from './sceneAdapter';
 
@@ -9,17 +10,19 @@ type Loop = { handle:FxStudioHandle; tick:number; surface?:Point };
 type Warning = NonNullable<Frame['warning']>;
 const height=1.8/unit;
 const quality=MOBILE_RUNTIME?'mobile':undefined;
+const dashMotions=new Set(['crouch','charge','approach','aim','strike','brake']);
 const lift=(p:Point,y:number):Point=>({x:p.x,y:p.y+y,z:p.z});
 
 /** Only bind Studio groups to world anchors. All animation, particles and
  * visibility budgets live in the same FxRuntime as the rest of the field. */
 export class HaimaoEffects {
   private previous?:Frame;
-  private born=0;
+  private eclipseStart?:number;
   private tick=0;
   private loops=new Map<string,Loop>();
   private bursts=new Set<FxStudioHandle>();
   private beams:FxBeamHandle[]=[];
+  private edge?:FxBeamHandle;
   private inverseView=new Quaternion();
   private direction=new Vector3();
   private back=new Vector3();
@@ -39,7 +42,7 @@ export class HaimaoEffects {
       // Each concurrent impact has its own floor reference, including cave roofs.
       const surface=id==='lock'?{...at}:undefined;
       const handle=this.fx.spawn({kind:'studio',groupId:'haimao-'+id,x:at.x,y:at.y,z:at.z,scale,
-        space:surface?'ground':'billboard',sustain:true,quality,
+        space:surface?'ground':id==='mist'?'upright':'billboard',sustain:true,quality,
         groundSurface:surface?(x,z)=>this.adapter.groundY({x,y:surface.y,z}):undefined});
       if(!handle.active)return;
       this.loops.set(key,row={handle,tick:this.tick,surface});
@@ -48,9 +51,8 @@ export class HaimaoEffects {
     const h=row.handle;
     if(row.surface)row.surface.y=at.y;
     h.setPosition(at.x,at.y,at.z);
-    // The camera sits behind the player. Use the near edge of the corona
-    // and weapon flare for LOD even with the 42 m debug spawn.
-    h.setScale?.(scale,1,id==='eclipse'||id==='focus'?scale:0);
+    // Use the visible near edge for LOD even with the 42 m debug spawn.
+    h.setScale?.(scale,1,id==='mist'||id==='eclipse'||id==='focus'||id==='bomb'?scale:0);
     h.setStrength(strength);
     h.setAngle?.(angle);
   }
@@ -64,7 +66,6 @@ export class HaimaoEffects {
   private transition(f:Frame,actor:HaimaoEntity,camera:Camera) {
     const prev=this.previous, p=actor.position;
     if(!prev) {
-      this.born=f.time;
       // Keep both upright planes behind the paper rig. Only the fracture
       // starts directly under the feet, so there is no cut across the torso.
       const rear=this.back.set(p.x-camera.position.x,0,p.z-camera.position.z).setLength(2.8).add(p);
@@ -78,7 +79,7 @@ export class HaimaoEffects {
       const feet=actor.footContacts();
       if(feet.length) {
         const foot=feet.reduce((a,b)=>a.y<=b.y?a:b);
-        this.quake(foot,3.55);
+        this.burst('quake',{x:foot.x,y:this.adapter.groundY(foot)+.12,z:foot.z},2.45,'upright');
       }
     }
     if(f.stage!==prev.stage || f.motion!==prev.motion) {
@@ -96,8 +97,7 @@ export class HaimaoEffects {
     if(h?.active)h.setEndpoints(from,to);
     else this.beams[index]=this.fx.spawn({kind:'beam',groupId:'haimao-sight',start:from,end:to,
       width:dash?1.34:.52,originSize:dash?1.8:2.2,hitSize:dash?1.3:.78});
-    // Scrub the fully lit part of the Studio beam. Worker time, rather
-    // than a wall-clock animation, owns the interval until release.
+    // Advance the lit portion of the Studio beam on the worker clock.
     this.beams[index].setProgress?.(.21+.32*progress);
   }
 
@@ -105,7 +105,7 @@ export class HaimaoEffects {
     this.follow('lock',p,radius,strength,0,key);
   }
 
-  private telegraph(w:Warning,weapon:Point|undefined) {
+  private telegraph(w:Warning) {
     const from=this.adapter.world(w.from), to=this.adapter.world(w.to);
     const power=w.progress;
     if(w.kind==='dash') {
@@ -123,10 +123,33 @@ export class HaimaoEffects {
     } else {
       if(w.kind==='swordWave')this.ray(0,from,to,false,power);
       this.mark('target',to,w.radius/unit,w.locked?1:.67+.19*power);
-      // The visual tip tracks the smoothed prop. The actual line of fire
-      // always starts at the solver's release point.
-      this.follow('focus',weapon??from,(w.kind==='swordWave'?4.25:3.3)*(.4+.6*power),
-        w.locked?1:.68+.24*power,120*power);
+    }
+  }
+
+  // The weapon and its light share the smoothed palm transform. Telegraphs
+  // keep the solver's own starting point, even as the hands swing through it.
+  private weaponFx(f:Frame,w:Warning|null,weapon?:WeaponAnchors){
+    if(weapon?.kind!=='knife'){
+      this.edge?.dispose();
+      this.edge=undefined;
+    }
+    const reveal=f.pose.prop?.reveal??1;
+    const hand=w&&(w.kind==='swordWave'||w.kind==='bombThrow')?this.adapter.world(w.from):undefined;
+    const anchor=weapon?.base??hand;
+    if(!anchor)return;
+    if(weapon?.kind==='bomb'||w?.kind==='bombThrow'){
+      const power=w?.kind==='bombThrow'?w.progress:0;
+      this.follow('bomb',anchor,2.32+power*.96,(.81+.19*power)*reveal,0,'heldCrystal');
+      if(weapon)this.follow('focus',weapon.tip,.68+.65*power,(.8+.17*Math.sin(f.time*6))*reveal,12);
+    }else if(weapon?.kind==='knife'||w?.kind==='swordWave'){
+      const power=w?.kind==='swordWave'?w.progress:f.stage==='windup'?.52:0;
+      if(weapon){
+        if(this.edge?.active)this.edge.setEndpoints(weapon.base,weapon.tip);
+        else this.edge=this.fx.spawn({kind:'beam',groupId:'haimao-edge',start:weapon.base,end:weapon.tip,
+          width:.72,originSize:.69,hitSize:.48});
+        this.edge.setProgress?.(.49-.26*power+.024*Math.sin(f.time*5));
+      }
+      this.follow('focus',weapon?.tip??anchor,.83+power*1.13,(.68+.32*power)*reveal,21*f.time);
     }
   }
 
@@ -145,10 +168,10 @@ export class HaimaoEffects {
         // The end of the authored plume lies 0.51 local units ahead of its centre.
         tail.multiplyScalar(-.51*len);
         tail.x+=p.x;tail.y+=p.y;tail.z+=p.z;
-        this.follow('wake',tail,len,.88,angle,'wake'+key);
+        this.follow(bomb?'amber-trail':'wake',tail,len,.88,angle,'wake'+key);
       }
       if(bomb) {
-        this.follow('bomb',p,2.35,1,shot.progress*360,'orb'+key);
+        this.follow('bomb',p,2.68,1,0,'crystal'+key);
         if(shot.target===focus)this.mark('landing'+key,this.adapter.world(shot.to),shot.radius/unit,.84+.16*shot.progress);
       }else{
         this.follow('wave',p,3.15,1,side<.24?-14:angle-90,'blade'+key);
@@ -156,7 +179,7 @@ export class HaimaoEffects {
     }
   }
 
-  update(camera:Camera,f:Frame,actor:HaimaoEntity,focus:Target,weapon?:Point) {
+  update(camera:Camera,f:Frame,actor:HaimaoEntity,focus:Target,weapon?:WeaponAnchors) {
     this.tick++;
     for(const h of this.bursts)if(!h.active)this.bursts.delete(h);
     if(f!==this.previous)this.transition(f,actor,camera);
@@ -169,25 +192,33 @@ export class HaimaoEffects {
     this.previous=f;
     this.inverseView.copy(camera.quaternion).invert();
     const center=this.adapter.world(f.pose.center);
-    const dash=f.motion==='crouch'||f.motion==='charge'||f.motion==='aim';
-    if(f.motion!=='down'){
-      // Place the disc behind the silhouette on the sightline, never on
-      // the HUD. A nearby camera can still look up or turn away freely.
+    const dash=dashMotions.has(f.motion);
+    const reform=f.motion==='scatter'||f.motion==='converge';
+    if(dash||reform){
+      // Open the corona once per special move, across its successive phases.
+      this.eclipseStart??=f.time;
       const anchor=lift(center,height*.24);
       const back=this.back.copy(anchor).sub(camera.position);
       const distance=back.length();
       back.setLength(5.5).add(anchor);
-      const age=f.time-this.born;
-      const open=1-.54*Math.exp(-age*6)+.26*Math.exp(-((age-.42)**2)/.18);
+      const age=f.time-this.eclipseStart;
+      const open=1-.46*Math.exp(-age*7)+.22*Math.exp(-((age-.36)**2)/.12);
       const charge=w?.progress??(dash?.6:0);
-      const scale=height*open*(1+.19*charge+.11*(1-actor.hp/actor.maxHp))*(1-.74*f.pose.scatter);
-      const strength=Math.min(1,distance/9)*(.942+.058*Math.sin(f.time*2.2))*(1-.63*f.pose.scatter);
-      this.follow('eclipse',back,scale,strength);
+      const scale=height*open*(1+.19*charge+.11*(1-actor.hp/actor.maxHp))*(1-.31*f.pose.scatter);
+      this.follow('eclipse',back,scale,Math.min(1,distance/9)*(1-.2*f.pose.scatter));
+    }else{
+      this.eclipseStart=undefined;
+      if(f.motion!=='down'&&f.stage!=='air'){
+        // Ground the mist behind the boots, with rising embers clear of the face.
+        const p=actor.position;
+        const mist=this.back.set(p.x-camera.position.x,0,p.z-camera.position.z).setLength(2.2).add(p);
+        mist.y+=height*.13;
+        this.follow('mist',mist,height*.85,.91+.07*Math.sin(f.time*1.7));
+      }
     }
-    if(w)this.telegraph(w,weapon);
-    else if(weapon&&f.pose.prop?.reveal===1 && f.stage!=='recover' && !f.pose.scatter) {
-      this.follow('focus',weapon,f.stage==='windup'?2.7:1.55,f.stage==='windup'?.97:.72,65*f.time);
-    } else if(dash)this.follow('focus',center,6,.92,85*f.time);
+    if(w)this.telegraph(w);
+    const armed=!dash&&!reform&&f.motion!=='down';
+    this.weaponFx(f,armed?w:null,armed?weapon:undefined);
     this.projectiles(camera,f,focus);
     for(const [key,row] of this.loops)if(row.tick!==this.tick) {
       row.handle.dispose();
@@ -202,12 +233,11 @@ export class HaimaoEffects {
       this.quake(at,9);
     }else if(s.type==='release'){
       if(s.kind==='swordWave'||s.kind==='swordSlash')this.burst('swing',at,s.kind==='swordWave'?8.2:6.6);
-      else this.burst('impact',at,s.kind==='bombThrow'?2.9:4.1);
+      else if(s.kind!=='bombThrow')this.burst('impact',at,4.1);
     }else if(s.type==='hit'){
-      this.burst('impact',lift(at,1),s.kind==='dashImpact'?3.1:1.36);
+      if(s.kind!=='bombThrow')this.burst('impact',lift(at,1),s.kind==='dashImpact'?3.1:1.36);
     }else if(s.kind==='bombThrow'){
-      this.burst('rupture',at,1.5*s.radius/unit);
-      this.quake(at,s.radius/unit);
+      this.burst('shatter',at,1.26*s.radius/unit,'upright');
     }else if(s.kind==='swordWave'){
       this.burst('impact',at,Math.max(1.45,1.23*s.radius/unit));
     }else{
@@ -225,6 +255,8 @@ export class HaimaoEffects {
   clear() {
     for(const row of this.loops.values())row.handle.dispose();
     this.loops.clear();
+    this.edge?.dispose();
+    this.edge=undefined;
     for(const h of this.beams)h.dispose();
     this.beams.length=0;
     for(const h of this.bursts)h.dispose();

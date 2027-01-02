@@ -520,7 +520,7 @@ export function createHaimao(initial: Request) {
         projectiles:arena.projectiles.map(p => ({
           id:p.id,kind:p.kind,x:p.x,y:p.y,z:p.z,vx:(p.tx-p.sx)/p.duration,vz:(p.tz-p.sz)/p.duration,
           vy:(p.ty-p.sy+4*p.arcHeight*(1-2*p.t/p.duration))/p.duration,
-          to:{x:p.tx,y:p.ty,z:p.tz},radius:p.areaRadius,progress:p.t/p.duration,
+          to:{x:p.tx,y:p.ty,z:p.tz},radius:p.areaRadius,progress:p.t/p.duration,spin:p.spin,
           target:p.target?targetName(p.target.id):targetName(target.id)
         })),
         signals:events

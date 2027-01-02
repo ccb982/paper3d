@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import {
   buildSkeleton, restVisualQuatOf, invQuatOf, ArmFrames, ArmSurface,
-  buildFootBinding, buildSkinBinding, groupPlates, skinPositions, makePropMesh, type SkinBinding
+  buildFootBinding, buildSkinBinding, groupPlates, skinPositions, type SkinBinding
 } from '@haimao/paper';
-import {METRES_PER_GAME_UNIT as unit, type Pose, type Point} from '@haimao/contract';
+import {METRES_PER_GAME_UNIT as unit, type Frame, type Pose, type Point} from '@haimao/contract';
+import {HaimaoWeapons} from './haimaoWeapons';
 import {loadFtxCached} from '../../services/fx/AssetCache';
 import type {FtxAsset} from '../../vendor/player/FtxAsset';
 import {PlateDye, woundAt} from './plateDye';
@@ -36,7 +37,7 @@ export function paperTextures() {
   return loadFtxCached('/boss/haimao/haimao.ftx3.gz',{baseFormat:'u8'});
 }
 
-/** 主场景纸片。共享绑定、足弓、手掌和握物几何，仅消费姿态缓冲区。 */
+/** 主场景纸片。共享绑定、足弓、手掌和握点，仅消费姿态缓冲区。 */
 export class PaperModel {
   readonly root=new THREE.Group();
   private plates:Plate[]=[];
@@ -48,11 +49,9 @@ export class PaperModel {
   });
   private rig={sk,bodies:this.bones,body:{indexByKey:new Map(sk.bodies.map((b,i)=>[b.key,i]))}};
   private contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.05,.72),createBlobShadowMaterial(.5));
-  private sword=makePropMesh('knife');
-  private bomb=makePropMesh('bomb');
+  readonly weapons=new HaimaoWeapons();
   private matrix=new THREE.Matrix4();
   private v=new THREE.Vector3();
-  private tip=new THREE.Vector3();
   private dir=new THREE.Vector3();
   private q=new THREE.Quaternion();
   private initialized=false;
@@ -69,7 +68,7 @@ export class PaperModel {
     if(groups.skinned.length) this.addPlate(groups.skinned[0],buildSkinBinding(sk,groups.skinned));
     this.contactShadow.rotation.x=-Math.PI/2;
     this.contactShadow.renderOrder=-1;
-    this.root.add(this.contactShadow,this.sword,this.bomb);
+    this.root.add(this.contactShadow,this.weapons.root);
   }
 
   private addPlate(i:number,binding?:SkinBinding) {
@@ -126,14 +125,7 @@ export class PaperModel {
     if(plate)woundAt(plate.mesh,point,plate.layers);
   }
 
-  /** Match the local blade tip and lit fuse of makePropMesh after hand smoothing. */
-  weaponTip() {
-    if(this.sword.visible)return this.sword.localToWorld(this.tip.set(0,.495,0));
-    if(this.bomb.visible)return this.bomb.localToWorld(this.tip.set(.028,.242,.012));
-    return undefined;
-  }
-
-  update(pose:Pose,dt:number,groundY:number) {
+  update(pose:Pose,dt:number,groundY:number,shots:Frame['projectiles']=[]) {
     for(const layer of this.layers.values())layer.update(dt);
     this.root.visible=true;
     const a=this.initialized ? 1-Math.exp(-dt/.025) : 1;
@@ -163,11 +155,13 @@ export class PaperModel {
       }
       if(scatter>0) mesh.position.addScaledVector(plate.scatter,scatter*1.35);
     }
-    this.sword.visible=pose.prop?.kind==='knife';
-    this.bomb.visible=pose.prop?.kind==='bomb';
+    const {sword,crystal}=this.weapons;
+    this.weapons.updateFlight(shots);
+    sword.visible=pose.prop?.kind==='knife';
+    crystal.visible=pose.prop?.kind==='bomb';
     if(pose.prop) {
       const {kind,hand,reveal}=pose.prop;
-      const prop=kind==='knife'?this.sword:this.bomb;
+      const prop=kind==='knife'?sword:crystal;
       this.hands.propAnchor(this.rig,kind,hand,prop.position);
       if(reveal<1) prop.position.y=THREE.MathUtils.lerp(pose.baseY-.45,prop.position.y,reveal*reveal*(3-2*reveal));
       if(kind==='knife') {
@@ -187,6 +181,7 @@ export class PaperModel {
 
   dispose() {
     this.root.removeFromParent();
+    this.weapons.releaseInstances();
     for(const layer of this.layers.values())layer.dispose();
     this.layers.clear();
     this.root.traverse(node=>{

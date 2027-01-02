@@ -11,8 +11,8 @@ const moves:Record<string,string> = {
   crouch:'冲刺蓄力', charge:'冲刺蓄力', approach:'掠空', aim:'冲撞预警', strike:'冲撞',
   equip:'取武器', jump:'大跳', hop:'小跳', scatter:'重组', converge:'重组', down:'倒地',
   walk:'追击', wait_ready:'调整姿势',wait_stop:'收步',idle:'寻找路线',stand:'站稳',cooldown:'收招',
-  brake:'减速',settle:'落地',knife:'取剑',bomb:'取弹',
-  swordWave:'剑气', bombThrow:'投弹', punch:'直拳', elbow:'肘击', swordSlash:'挥砍',
+  brake:'减速',settle:'落地',knife:'取剑',bomb:'取原石',
+  swordWave:'剑气', bombThrow:'投掷原石', punch:'直拳', elbow:'肘击', swordSlash:'挥砍',
 };
 
 function describeAction(f?:Frame):string {
@@ -72,12 +72,12 @@ export class HaimaoView {
     if(this.detail.textContent!==detail) this.detail.textContent=detail;
     this.detail.dataset.slow=String(focus==='player' && speed<1);
     if(!f || !this.visible)return;
-    this.model.update(f.pose,dt,this.adapter.groundY(actor.position));
+    this.model.update(f.pose,dt,this.adapter.groundY(actor.position),f.projectiles);
     this.latest=f;
     const fx=renderManager.fxRuntime;
     if(fx) {
       this.effects??=new HaimaoEffects(fx,this.adapter);
-      this.effects.update(camera,f,actor,focus,this.model.weaponTip());
+      this.effects.update(camera,f,actor,focus,this.model.weapons.anchors(camera));
     }
   }
 
