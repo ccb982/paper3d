@@ -1,4 +1,5 @@
 import type { Scene } from 'three';
+import type {FxRuntime} from '../../fx';
 import type {EntityManager} from '../../entity/EntityManager';
 import type { GameSession } from '../../core/Session';
 import { SaveSystem } from '../../core/SaveSystem';
@@ -26,8 +27,8 @@ export class RelayEncounter {
 
   constructor(scene: Scene, session: GameSession, map: RasterMap, spawner: WorldSpawner, em:EntityManager,
     private player: Player, notify: (message: string) => void,
-    private allies:()=>readonly AllyBase[]=()=>[]) {
-    this.beacons = new RelayBeacons(scene,em);
+    private allies:()=>readonly AllyBase[]=()=>[],fx?:FxRuntime) {
+    this.beacons = new RelayBeacons(scene,em,fx);
     this.field = new RelayField(session,map);
     this.job = new RelayRepair(session, {
       wave: (p,i,plan) => this.field.raid(p,i,(id,x,z,target) => spawner.spawnRaider(id,x,z,target),plan),
@@ -64,10 +65,14 @@ export class RelayEncounter {
     this.field.scan(dt,p,ship);
     this.nearby = interactive && !this.player.controlLocked && !this.player.dead
       ? this.field.nodes.find(n=>!n.online && RelayRepair.inRange(n,p)) : undefined;
-    this.beacons.update(this.field.nodes,this.job.current,dt);
+    this.updateBeacons(dt);
+  }
+  private updateBeacons(dt:number){
+    const node=this.job.current;
+    this.beacons.update(this.field.nodes,node,dt,node?{node,ready:this.job.working,progress:this.job.elapsed/this.job.duration}:undefined);
   }
   interact(manual=false): boolean {
-    if (this.busy) { this.job.abort();this.releaseWorker();this.progress.hide();return true; }
+    if (this.busy) { this.job.abort();this.releaseWorker();this.progress.hide();this.updateBeacons(0);return true; }
     if (!this.nearby) return false;
     const drone=manual?undefined:this.nearestDrone(this.nearby);
     if(drone?.beginRelayRepair(this.nearby)){
@@ -86,6 +91,7 @@ export class RelayEncounter {
     }else this.job.advance(dt,this.player.position,available&&!this.player.dead&&
       (droneJob||!this.player.controlLocked)&&this.field.nodes.includes(node),!droneJob||!!this.worker?.readyAtRelay(node));
     if(!this.job.busy)this.releaseWorker();
+    this.updateBeacons(0);
     this.progress.update(this.job);
   }
   leave() {

@@ -5028,6 +5028,300 @@
           }
         }
       ]
+    },
+    {
+      "id": "relay-tech-damaged",
+      "name": "节点 · 科技 · 破损电弧",
+      "tracks": [
+        {
+          "id": "relay-tech-damaged-leak",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 6,
+          "scale": 0.96,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#9b9a98",
+            "cloud": 0.88,
+            "warp": 0,
+            "opacity": 0.59,
+            "power": 0.85,
+            "count": 7,
+            "smokeRise": 1.6,
+            "smokeDensity": 1.7
+          }
+        },
+        {
+          "id": "relay-tech-damaged-fault",
+          "unit": "spark",
+          "start": 0,
+          "life": 6,
+          "scale": 0.784,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffb757",
+            "opacity": 0.88,
+            "power": 1.12,
+            "cloud": 0.25,
+            "warp": 0,
+            "shape": 0.93,
+            "width": 0.32,
+            "count": 8,
+            "particleMotion": "ember"
+          }
+        }
+      ]
+    },
+    {
+      "id": "relay-tech-intact",
+      "name": "节点 · 科技 · 运转",
+      "tracks": [
+        {
+          "id": "relay-tech-intact-signal",
+          "unit": "spark",
+          "start": 0,
+          "life": 6,
+          "scale": 0.7616000000000002,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#76f5dc",
+            "opacity": 0.7100000000000001,
+            "power": 1.12,
+            "cloud": 0.25,
+            "warp": 0,
+            "shape": 0.93,
+            "width": 0.32,
+            "count": 8,
+            "particleMotion": "ember"
+          }
+        },
+        {
+          "id": "relay-tech-intact-scan",
+          "unit": "helix",
+          "start": 0,
+          "life": 6,
+          "scale": 0.7128000000000001,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#4fc9c2",
+            "opacity": 0.45000000000000007,
+            "power": 0.95,
+            "width": 0.42,
+            "shape": 0.65,
+            "count": 7,
+            "cloud": 0.65,
+            "warp": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "relay-arcane-damaged",
+      "name": "节点 · 魔法 · 碎晶逸散",
+      "tracks": [
+        {
+          "id": "relay-arcane-damaged-wisps",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 6,
+          "scale": 0.96,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#9072ba",
+            "cloud": 0.88,
+            "warp": 0,
+            "opacity": 0.59,
+            "power": 0.85,
+            "count": 7,
+            "smokeRise": 1.6,
+            "smokeDensity": 1.7
+          }
+        },
+        {
+          "id": "relay-arcane-damaged-fracture",
+          "unit": "spark",
+          "start": 0,
+          "life": 6,
+          "scale": 0.9072000000000001,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#c4a1ff",
+            "opacity": 0.79,
+            "power": 1.12,
+            "cloud": 0.25,
+            "warp": 0,
+            "shape": 0.93,
+            "width": 0.32,
+            "count": 8,
+            "particleMotion": "ember"
+          }
+        }
+      ]
+    },
+    {
+      "id": "relay-arcane-intact",
+      "name": "节点 · 魔法 · 晶核共鸣",
+      "tracks": [
+        {
+          "id": "relay-arcane-intact-aura",
+          "unit": "helix",
+          "start": 0,
+          "life": 6,
+          "scale": 1.1448,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#bd94ff",
+            "opacity": 0.62,
+            "power": 0.95,
+            "width": 0.42,
+            "shape": 0.65,
+            "count": 7,
+            "cloud": 0.65,
+            "warp": 0
+          }
+        },
+        {
+          "id": "relay-arcane-intact-stars",
+          "unit": "spark",
+          "start": 0,
+          "life": 6,
+          "scale": 1.0304000000000002,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ded1ff",
+            "opacity": 0.87,
+            "power": 1.12,
+            "cloud": 0.25,
+            "warp": 0,
+            "shape": 0.93,
+            "width": 0.32,
+            "count": 8,
+            "particleMotion": "ember"
+          }
+        }
+      ]
+    },
+    {
+      "id": "relay-chinese-damaged",
+      "name": "节点 · 中式 · 残灯",
+      "tracks": [
+        {
+          "id": "relay-chinese-damaged-incense",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 6,
+          "scale": 0.96,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#a39a8e",
+            "cloud": 0.88,
+            "warp": 0,
+            "opacity": 0.59,
+            "power": 0.85,
+            "count": 7,
+            "smokeRise": 1.6,
+            "smokeDensity": 1.7
+          }
+        },
+        {
+          "id": "relay-chinese-damaged-ember",
+          "unit": "spark",
+          "start": 0,
+          "life": 6,
+          "scale": 0.5936000000000001,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#d29b63",
+            "opacity": 0.6,
+            "power": 1.12,
+            "cloud": 0.25,
+            "warp": 0,
+            "shape": 0.93,
+            "width": 0.32,
+            "count": 8,
+            "particleMotion": "ember"
+          }
+        }
+      ]
+    },
+    {
+      "id": "relay-chinese-intact",
+      "name": "节点 · 中式 · 金色灵息",
+      "tracks": [
+        {
+          "id": "relay-chinese-intact-breath",
+          "unit": "helix",
+          "start": 0,
+          "life": 6,
+          "scale": 0.8208000000000001,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#f5d487",
+            "opacity": 0.47,
+            "power": 0.95,
+            "width": 0.42,
+            "shape": 0.65,
+            "count": 7,
+            "cloud": 0.65,
+            "warp": 0
+          }
+        },
+        {
+          "id": "relay-chinese-intact-motes",
+          "unit": "spark",
+          "start": 0,
+          "life": 6,
+          "scale": 0.9632000000000001,
+          "x": 0,
+          "y": 0,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffe4a5",
+            "opacity": 0.74,
+            "power": 1.12,
+            "cloud": 0.25,
+            "warp": 0,
+            "shape": 0.93,
+            "width": 0.32,
+            "count": 8,
+            "particleMotion": "ember"
+          }
+        }
+      ]
     }
   ]
 }

@@ -70,7 +70,7 @@ try{
  console.log(touch?'touch':'desktop',result,errors);
  assert.match(result.choices[0],/派遣无人机/);assert.match(result.choices[1],/亲自维修/);
  assert.deepEqual(result.manual,{worker:'player',duration:24,locked:true,waves:1});
- assert.equal(result.assigned,1);assert.equal(result.beforeArrival,0);assert.ok(result.near<3.8);
+ assert.equal(result.assigned,1);assert.equal(result.beforeArrival,0);assert.ok(result.near<6.6);
  assert.deepEqual(result.moving,{elapsed:.25,locked:false,waves:1,worker:'drone',ready:true});assert.ok(result.fired);
  assert.deepEqual(result.rangeAbort,{busy:false,returned:'return',raids:0,relays:0});
  assert.deepEqual(result.deathAbort,{busy:false,relays:0,raids:0});

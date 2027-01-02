@@ -1,3 +1,4 @@
+import {RELAY_DRONE_SIDE,RELAY_DRONE_HEIGHT} from '../../config/relayGeometry';
 // ============================================================
 // DroneAlly —— 飞天跟随友军（原 DroneEntity 的无人机段）
 // ============================================================
@@ -36,7 +37,7 @@ export class DroneAlly extends AirAlly {
   }
   assignedRelay(node:{x:number;y:number;z:number}):boolean{return this.repairNode===node&&this.repairOperational;}
   readyAtRelay(node:{x:number;y:number;z:number}):boolean {
-    return this.assignedRelay(node)&&Math.hypot(this.position.x-node.x-this.repairFacing*1.5,this.position.z-node.z)<.8&&Math.abs(this.position.y-node.y-2.8)<.8;
+    return this.assignedRelay(node)&&Math.hypot(this.position.x-node.x-this.repairFacing*RELAY_DRONE_SIDE,this.position.z-node.z)<.8&&Math.abs(this.position.y-node.y-RELAY_DRONE_HEIGHT)<.8;
   }
   endRelayRepair():void {
     if(!this.repairNode)return;
@@ -58,7 +59,7 @@ export class DroneAlly extends AirAlly {
     if(this.repairNode){
       const n=this.repairNode;
       this.aiState='repair';
-      this.moveTo(dt,n.x+this.repairFacing*1.5,n.y+2.8,n.z,6);
+      this.moveTo(dt,n.x+this.repairFacing*RELAY_DRONE_SIDE,n.y+RELAY_DRONE_HEIGHT,n.z,6);
       return; // work assignment is exclusive; no attack or formation override
     }
     const distPlayer=Math.hypot(p.x-this.playerPos.x,p.z-this.playerPos.z);
